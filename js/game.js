@@ -1,10 +1,11 @@
 // ゲームの進行とルール。画面や通信は知らない純粋な処理だけを置く。
-import { TOPICS } from './topics.js';
+import { TOPICS } from './topics.js?v=2';
 
 export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10] };
-export const MIN_PLAYERS = 3, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
+export const MIN_PLAYERS = 3, MIN_COOP = 2, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
 
 export const defaultSettings = () => ({
+  wolfMode: true,     // false: 人狼も投票もなしで、全員で協力してクリアをめざす
   wolves: 1,          // 人狼の人数
   goal: 3,            // 市民の勝ちに必要な一致の数
   every: 2,           // 何問ごとに投票するか
@@ -46,17 +47,18 @@ export function setOnline(s, id, on) { const p = byId(s, id); if (p) p.online = 
 
 /** なぜ始められないか。始められるなら空文字 */
 export function startProblem(s) {
-  const n = s.players.length;
-  if (n < MIN_PLAYERS) return `あと${MIN_PLAYERS - n}人で始められます`;
-  if (s.settings.wolves > maxWolves(n)) return `${n}人なら人狼は${maxWolves(n)}人までです`;
+  const n = s.players.length, coop = !s.settings.wolfMode, min = coop ? MIN_COOP : MIN_PLAYERS;
+  if (n < min) return `あと${min - n}人で始められます`;
+  if (!coop && s.settings.wolves > maxWolves(n)) return `${n}人なら人狼は${maxWolves(n)}人までです`;
   if (s.settings.onlyMine && !myTopics(s).length) return '自作のお題を1つ以上書いてください';
   return '';
 }
 
 function start(s, rnd) {
-  const order = shuffle(s.players.map(p => p.id), rnd), wolves = new Set(order.slice(0, s.settings.wolves));
+  const order = shuffle(s.players.map(p => p.id), rnd), wolves = new Set(order.slice(0, s.settings.wolfMode ? s.settings.wolves : 0));
   for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
   Object.assign(s, { phase: 'roles', deck: [], qNo: 0, clears: 0, sinceVote: 0, votes: {}, ballot: null, outcome: null, removed: null, matched: null });
+  if (!s.settings.wolfMode) nextQuestion(s, rnd); // 役職がないので、すぐ1問目へ
 }
 
 function drawTopic(s, rnd) {
@@ -75,6 +77,7 @@ function win(s, side, reason) { s.phase = 'over'; s.outcome = { side, reason }; 
 
 /** 人数による決着を調べる。決着したら true */
 function checkCount(s) {
+  if (!s.settings.wolfMode) { if (alive(s).length >= MIN_COOP) return false; win(s, 'coop', 'left'); return true; }
   const w = alive(s).filter(p => p.role === 'wolf').length, c = alive(s).length - w;
   const caught = s.players.some(p => p.role === 'wolf' && p.out === 'vote');
   if (w === 0) win(s, 'citizen', caught ? 'caught' : 'left');
@@ -112,7 +115,7 @@ const inRange = (v, [a, b]) => Number.isInteger(v) && v >= a && v <= b;
 function setSettings(s, patch) {
   if (!patch || typeof patch !== 'object') return;
   for (const k of ['wolves', 'goal', 'every']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
-  for (const k of ['catchAll', 'onlyMine']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  for (const k of ['wolfMode', 'catchAll', 'onlyMine']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
   if (typeof patch.topics === 'string') s.settings.topics = patch.topics.slice(0, 4000);
 }
 
@@ -148,11 +151,12 @@ export function act(s, pid, a, rnd = Math.random) {
       break;
     case 'next':
       if (s.phase === 'result') {
-        if (s.clears >= s.settings.goal) win(s, 'citizen', 'goal');
-        else if (s.sinceVote >= s.settings.every) { s.phase = 'vote'; s.votes = {}; }
+        if (s.clears >= s.settings.goal) win(s, s.settings.wolfMode ? 'citizen' : 'coop', 'goal');
+        else if (s.settings.wolfMode && s.sinceVote >= s.settings.every) { s.phase = 'vote'; s.votes = {}; }
         else nextQuestion(s, rnd);
       } else if (s.phase === 'ballot') { if (s.ballot.kind !== 'out' || !checkCount(s)) nextQuestion(s, rnd); }
       break;
+    case 'finish': if (s.phase === 'result' && !s.settings.wolfMode) win(s, 'coop', s.clears >= s.settings.goal ? 'goal' : 'stop'); break;
     case 'kick': if (a.id !== pid) return remove(s, a.id, rnd); break;
     case 'lobby':
       if (s.phase !== 'over') break;

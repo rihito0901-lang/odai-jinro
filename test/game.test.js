@@ -64,7 +64,7 @@ test('脱落したGMも進行できる', () => {
 test('他人の役職と回答は公開まで見えない', () => {
   const s = setup(4); ready(s); act(s, 'p2', { do: 'answer', q: s.qId, text: 'ひみつ' });
   const c = citizens(s).find(p => p.id !== 'p2'), json = JSON.stringify(viewFor(s, c.id));
-  assert.ok(!json.includes('ひみつ')); assert.ok(!json.includes('wolf')); assert.ok(!json.includes('token'));
+  assert.ok(!json.includes('ひみつ')); assert.ok(!json.includes('"wolf"')); assert.ok(!json.includes('token'));
 });
 test('GM以外は進行できず、古いお題への回答は無視する', () => {
   const s = setup(3); ready(s); const old = s.qId;
@@ -94,3 +94,17 @@ test('お題に重複がない', async () => {
   assert.ok(!TOPICS.some(t => t.startsWith('好きな'))); // 選択肢が広すぎるお題は入れない
   assert.ok(TOPICS.every(t => t.length <= 40 && !t.includes('undefined'))); assert.ok(!TOPICS.some(t => t.startsWith('おばけ')));
 });
+test('人狼なしなら2人から遊べて、役職も投票もない', () => {
+  const s = setup(2, { goal: 2, every: 1, wolfMode: false });
+  assert.equal(s.phase, 'answer'); assert.equal(wolves(s).length, 0);
+  round(s, false); assert.equal(s.phase, 'answer'); round(s, true); round(s, true);
+  assert.deepEqual(s.outcome, { side: 'coop', reason: 'goal' }); assert.equal(s.qNo, 3);
+});
+test('人狼なしは途中で終えられ、1人になったら終わる', () => {
+  let s = setup(2, { wolfMode: false }); live(s).forEach(p => act(s, p.id, { do: 'answer', q: s.qId, text: 'x' }));
+  act(s, 'p1', { do: 'judge', q: s.qId, match: true }); act(s, 'p2', { do: 'finish' }); assert.equal(s.phase, 'result');
+  act(s, 'p1', { do: 'finish' }); assert.deepEqual(s.outcome, { side: 'coop', reason: 'stop' });
+  s = setup(3, { wolfMode: false }); act(s, 'p3', { do: 'leave' }); assert.equal(s.phase, 'answer');
+  act(s, 'p2', { do: 'leave' }); assert.deepEqual(s.outcome, { side: 'coop', reason: 'left' });
+});
+test('人狼ありは2人では始められない', () => { assert.equal(setup(2).phase, 'lobby'); });

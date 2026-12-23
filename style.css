@@ -91,6 +91,7 @@ details{border-top:3px solid var(--line);padding-top:12px}summary{font-weight:80
 .skip{width:100%;background:transparent;color:#fff;border-color:#fff}
 .skip[aria-pressed=true]{background:#23201a}
 .big{font-size:clamp(28px,8.5vw,40px);font-weight:800;line-height:1.25;text-wrap:balance}
+.pals{display:flex;gap:8px}.pals svg{width:100px}
 .note{font-size:14px;font-weight:600}
 .votes li{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;padding:8px 0;border-bottom:2px solid color-mix(in srgb,var(--ink) 25%,transparent);font-weight:700}
 .votes li span:last-child{text-align:right}

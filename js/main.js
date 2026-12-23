@@ -1,4 +1,4 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=2';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js';
 import { cover } from './art.js';
 
@@ -56,7 +56,7 @@ async function openRoom(state, resume) {
   publish();
 }
 function createRoom(name) { const s = createGame(newCode(), 'host-' + crypto.randomUUID(), name); return openRoom(s, false); }
-function resumeRoom(state) { for (const p of state.players) p.online = p.host; return openRoom(state, true); }
+function resumeRoom(state) { state.settings = { ...defaultSettings(), ...state.settings }; for (const p of state.players) p.online = p.host; return openRoom(state, true); }
 
 function enterRoom(code, name) {
   busy = '部屋につないでいます'; error = ''; render();
@@ -86,6 +86,7 @@ function paint(parts) {
 }
 function setBar(html) { bar.className = html ? 'on' : ''; if (cache.bar !== html) { cache.bar = html; bar.innerHTML = html; } }
 
+const coop = () => view.settings.wolfMode === false;
 const nameOf = id => view.players.find(p => p.id === id)?.name ?? '退出した人';
 const FACE = {
   citizen: '<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="24" fill="#ffe9d2"/><path d="M8 32C7 13 18 6 32 6s25 7 24 26c-6-4-9-9-10-14-9 6-25 7-32 6-1 3-3 6-6 8z" fill="#23201a"/><circle cx="24" cy="35" r="3" fill="#23201a"/><circle cx="40" cy="35" r="3" fill="#23201a"/><path d="M26 45q6 5 12 0" fill="none" stroke="#23201a" stroke-width="3" stroke-linecap="round"/></svg>',
@@ -105,12 +106,13 @@ function home() {
       : `<button class="main" data-act="create">部屋を作る</button><label for="code">友達の部屋に入る</label><div class="pair"><input id="code" class="code-in" maxlength="${CODE_LENGTH}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="コード"><button data-act="join">入る</button></div>`],
     old && ['old', `<button data-act="resume">作った部屋 ${e(old.code)} に戻る</button>`],
     ['rules', `<details><summary>遊びかた</summary><ul class="rules">
-      <li>3人から${MAX_PLAYERS}人で遊びます。部屋を作った人がGM（進行役）で、GMも役職をもらって回答します。</li>
+      <li>3人から${MAX_PLAYERS}人で遊びます（人狼なしなら2人から）。部屋を作った人がGM（進行役）で、GMも役職をもらって回答します。</li>
       <li>お題に合う答えを1つ書きます。全員がそろうと一斉に公開されます。</li>
       <li>全員同じだとGMが認めたら1クリア。1人でも違えばノーカンです。</li>
       <li>人狼は、怪しまれないくらいに答えをずらして、一致をじゃまします。</li>
       <li>決まった問題数ごとに投票します。半数がスキップしたら投票はありません。</li>
-      <li>目標の数だけクリアするか、人狼を見つけたら市民の勝ち。市民と人狼が同じ人数になったら人狼の勝ちです。</li></ul></details>`],
+      <li>目標の数だけクリアするか、人狼を見つけたら市民の勝ち。市民と人狼が同じ人数になったら人狼の勝ちです。</li>
+      <li>部屋の設定で「人狼なし」にすると、2人から遊べます。人狼も投票もなしで、全員で答えをそろえて目標のクリア数をめざします。</li></ul></details>`],
   ]);
   const n = $('name'); if (n && !n.dataset.ready) { n.dataset.ready = 1; n.value = local.get('name') || ''; }
 }
@@ -119,8 +121,8 @@ function topBar() {
   const v = view, s = v.settings; let h = '';
   if (v.phase !== 'lobby') {
     h += `<div class="stamps" role="img" aria-label="${s.goal}クリア中${v.clears}クリア">${Array.from({ length: s.goal }, (_, i) => `<i class="${i < v.clears ? 'on' : ''}"></i>`).join('')}</div>`;
-    h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
-    h += v.me.role && !['roles', 'over'].includes(v.phase) ? '<button data-act="peek">役職</button>' : '<span></span>';
+    h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
+    h += v.me.role && !coop() && !['roles', 'over'].includes(v.phase) ? '<button data-act="peek">役職</button>' : '<span></span>';
   }
   if (status !== 'open') h += '<p class="net" role="status">通信が切れました。つなぎ直しています。GMがほかのアプリを開いていると、戻るまで待つことがあります。</p>';
   setBar(h);
@@ -143,8 +145,10 @@ function lobby() {
   paint([
     ['room', `<h2>部屋コード</h2><div class="room"><b>${e(v.code)}</b><button data-act="share">友達を招待</button></div>`],
     ['people', `<h2>参加者 ${n}人</h2>` + people(v.players, p => p.host ? 'GM' : p.online ? '' : '接続切れ')],
-    ['set', `<h2>部屋の設定</h2><div class="set">${step('wolves', '人狼の人数', '人', Math.max(s.wolves, Math.min(LIMITS.wolves[1], maxWolves(n))))}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div>`
-      + (s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
+    ['set', `<h2>部屋の設定</h2>${gm ? seg('wolfMode', '人狼あり（3人から）', '人狼なし（2人から）') : ''}`
+      + (coop() ? `<p>${gm ? '' : '人狼なしで遊びます。'}人狼も投票もなしで、全員で答えをそろえてクリアをめざします。</p><div class="set">${step('goal', '目標のクリア数', '回', LIMITS.goal[1])}</div>`
+      : `<div class="set">${step('wolves', '人狼の人数', '人', Math.max(s.wolves, Math.min(LIMITS.wolves[1], maxWolves(n))))}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div>`)
+      + (!coop() && s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
     gm && ['topics', `<details><summary>お題を自分で足す</summary><textarea id="topics" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：うちのクラスといえば？"></textarea></details>`],
     gm && ['only', v.myTopicCount ? `<p>自作のお題：${v.myTopicCount}個</p>${seg('onlyMine', '自作だけ使う', '用意されたお題も使う')}` : ''],
     ['start', gm ? `${v.problem ? `<p class="wait">${e(v.problem)}</p>` : ''}<button class="main" data-act="start" ${v.problem ? 'disabled' : ''}>ゲームを始める</button><button class="text" data-act="leave" data-confirm="もう一度押すと部屋を閉じます">部屋を閉じる</button>`
@@ -189,7 +193,7 @@ const flips = () => `<div class="flips">${view.players.filter(p => p.alive).map(
 function judge() {
   const v = view, done = v.phase === 'result';
   setScene('home');
-  const last = v.clears >= v.settings.goal, toVote = v.untilVote <= 0;
+  const last = v.clears >= v.settings.goal, toVote = !coop() && v.untilVote <= 0;
   paint([
     removedPart(), peekPart(),
     ['topic', `<p class="topic">${e(v.topic)}</p>`],
@@ -197,7 +201,7 @@ function judge() {
     ['verdict', !done
       ? v.me.host ? '<h2>全員同じ答えですか？</h2><div class="verdict"><button class="yes" data-act="judge" data-v="1">一致</button><button data-act="judge" data-v="">ちがう</button></div>' : '<p class="wait">GMが判定しています</p>'
       : `<p class="stampbig ${v.matched ? '' : 'no'}">${v.matched ? '一致！' : 'ノーカン'}</p><p class="wait">${v.matched ? `${v.settings.goal}クリア中${v.clears}クリア` : 'そろわなかったので、クリア数はそのままです'}</p>`
-        + (v.me.host ? `<button class="main" data-act="next">${last ? '結果発表へ' : toVote ? '投票へ進む' : '次のお題へ'}</button>` : `<p class="wait">${last ? 'まもなく結果発表です' : toVote ? '次は人狼投票です' : '次のお題を待っています'}</p>`)],
+        + (v.me.host ? `<button class="main" data-act="next">${last ? '結果発表へ' : toVote ? '投票へ進む' : '次のお題へ'}</button>${coop() && !last ? '<button class="text" data-act="finish" data-confirm="もう一度押すと終わります">ここで終わる</button>' : ''}` : `<p class="wait">${last ? 'まもなく結果発表です' : toVote ? '次は人狼投票です' : '次のお題を待っています'}</p>`)],
   ]);
 }
 
@@ -230,15 +234,29 @@ function ballot() {
   ]);
 }
 
+function coopOver() {
+  const v = view, o = v.outcome;
+  setScene('citizen');
+  paint([
+    ['head', `<div class="pals">${FACE.citizen}${FACE.citizen}</div><p class="big">${o.reason === 'goal' ? '目標クリア！' : 'おつかれさま！'}</p><p>${v.qNo}問のうち${v.clears}問で、全員の答えがそろいました</p>${o.reason === 'left' ? '<p>人数が足りなくなったので、ここで終わりです</p>' : ''}`, 'center'],
+    ...overButtons(),
+  ]);
+}
+
+const overButtons = () => [
+  ['again', view.me.host ? '<button class="main" data-act="lobby">同じメンバーでもう一度</button>' : '<p class="wait">GMがもう一度始めるのを待っています</p>', 'push'],
+  ['leave', `<button class="text" data-act="leave" data-confirm="もう一度押すと${view.me.host ? '部屋を閉じます' : '抜けます'}">${view.me.host ? '部屋を閉じる' : '部屋を抜ける'}</button>`],
+];
+
 function over() {
   const v = view, o = v.outcome;
+  if (o.side === 'coop') return coopOver();
   setScene(o.side);
   const why = { goal: `${v.settings.goal}回クリアしました`, caught: '人狼を見つけました', left: '人狼が抜けたので決着です', count: '市民と人狼が同じ人数になりました' }[o.reason];
   paint([
     ['head', `<div style="width:120px">${FACE[o.side]}</div><p class="big">${roleName(o.side)}の勝ち！</p><p>${why}</p>`, 'center'],
     ['roles', `<h2>みんなの役職</h2><ul class="reveal">${v.players.filter(p => p.role).map(p => `<li><span>${e(p.name)}${p.out ? `<small>（${p.out === 'vote' ? '投票で脱落' : '途中で退出'}）</small>` : ''}</span><span class="tag ${p.role}">${roleName(p.role)}</span></li>`).join('')}</ul>`],
-    ['again', v.me.host ? '<button class="main" data-act="lobby">同じメンバーでもう一度</button>' : '<p class="wait">GMがもう一度始めるのを待っています</p>', 'push'],
-    ['leave', `<button class="text" data-act="leave" data-confirm="もう一度押すと${v.me.host ? '部屋を閉じます' : '抜けます'}">${v.me.host ? '部屋を閉じる' : '部屋を抜ける'}</button>`],
+    ...overButtons(),
   ]);
 }
 
@@ -279,7 +297,7 @@ const actions = {
   judge(d) { send({ do: 'judge', match: !!d.v }); },
   kick(d) { send({ do: 'kick', id: d.id }); },
 };
-for (const k of ['start', 'ready', 'force', 'topic', 'next', 'lobby']) actions[k] = () => send({ do: k });
+for (const k of ['start', 'ready', 'force', 'topic', 'next', 'finish', 'lobby']) actions[k] = () => send({ do: k });
 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]'); if (!b || b.disabled) return;
