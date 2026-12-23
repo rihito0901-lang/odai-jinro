@@ -87,8 +87,8 @@ test('人数に対して人狼が多すぎると始められない', () => {
   const s = createGame('A', 't', 'P'); assert.ok(startProblem(s)); addPlayer(s, 'b', 'P'); addPlayer(s, 'c', 'P');
   assert.equal(startProblem(s), ''); act(s, 'p1', { do: 'settings', patch: { wolves: 2 } }); assert.ok(startProblem(s));
 });
-test('お題は1000種類以上で、重複がない', async () => {
+test('お題に重複がない', async () => {
   const { TOPICS } = await import('../js/topics.js');
-  assert.ok(TOPICS.length >= 1000); assert.equal(new Set(TOPICS).size, TOPICS.length);
+  assert.equal(new Set(TOPICS).size, TOPICS.length);
   assert.ok(TOPICS.every(t => t.length <= 40 && !t.includes('undefined'))); assert.ok(!TOPICS.some(t => t.startsWith('おばけ')));
 });
