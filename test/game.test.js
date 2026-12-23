@@ -91,5 +91,6 @@ test('お題に重複がない', async () => {
   const { TOPICS } = await import('../js/topics.js');
   assert.equal(new Set(TOPICS).size, TOPICS.length);
   assert.ok(!TOPICS.some(t => t.split('？').length > 2 || t.includes('派？'))); // 選択肢で絞るお題は入れない
+  assert.ok(!TOPICS.some(t => t.startsWith('好きな'))); // 選択肢が広すぎるお題は入れない
   assert.ok(TOPICS.every(t => t.length <= 40 && !t.includes('undefined'))); assert.ok(!TOPICS.some(t => t.startsWith('おばけ')));
 });
