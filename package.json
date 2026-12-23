@@ -1,0 +1,1 @@
+{ "name": "odai-jinro", "private": true, "type": "module", "scripts": { "test": "node --test test/game.test.js", "start": "python3 -m http.server 8000" } }

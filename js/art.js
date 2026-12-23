@@ -1,0 +1,22 @@
+// 表紙の絵。フリップを持つ4人のうち、1人だけ耳がある。
+const person = (x, y, color, text, wolf) => `
+<g transform="translate(${x} ${y})">
+  <path d="M-46 150c0-52 18-78 46-78s46 26 46 78z" fill="${color}"/>
+  <path d="M8 73c24 5 38 31 38 77H20c4-34 0-60-12-77z" fill="#000" opacity=".13"/>
+  ${wolf ? '<path d="M-31 26-35-20-9-1zM31 26 35-20 9-1z" fill="#23201a"/><path d="M-27 12-30-9-17 1zM27 12 30-9 17 1z" fill="#d3301f"/>' : ''}
+  <circle cy="36" r="34" fill="${wolf ? '#23201a' : '#ffe9d2'}"/>
+  ${wolf ? '<path d="M-20 44c6-9 34-9 40 0 2 16-10 25-20 25s-22-9-20-25z" fill="#f3ece0"/><path d="M-6 45h12l-6 7z" fill="#23201a"/><path d="M-9 57q9 7 18 0" fill="none" stroke="#23201a" stroke-width="3" stroke-linecap="round"/>'
+    : `<path d="M-34 34c-2-26 14-38 34-38s36 12 34 38c-8-6-12-14-14-20-12 8-36 10-46 8-2 4-4 8-8 12z" fill="${color}"/><path d="M-34 34c-2-26 14-38 34-38s36 12 34 38c-8-6-12-14-14-20-12 8-36 10-46 8-2 4-4 8-8 12z" fill="#000" opacity=".45"/><path d="M-7 53q7 6 14 0" fill="none" stroke="#23201a" stroke-width="3" stroke-linecap="round"/>`}
+  <g fill="${wolf ? '#ffd52e' : '#23201a'}"><circle cx="-12" cy="${wolf ? 32 : 38}" r="4"/><circle cx="12" cy="${wolf ? 32 : 38}" r="4"/></g>
+  <g transform="rotate(${wolf ? 5 : -3} 0 112)">
+    <rect x="-56" y="84" width="118" height="58" rx="5" fill="#23201a" opacity=".22"/>
+    <rect x="-60" y="80" width="118" height="58" rx="5" fill="#fff" stroke="#23201a" stroke-width="4"/>
+    <text y="116" text-anchor="middle" font-size="17" font-weight="800" fill="${wolf ? '#d3301f' : '#23201a'}">${text}</text>
+  </g>
+  <circle cx="-58" cy="112" r="10" fill="${wolf ? '#23201a' : '#ffe9d2'}" stroke="#23201a" stroke-width="3"/><circle cx="58" cy="112" r="10" fill="${wolf ? '#23201a' : '#ffe9d2'}" stroke="#23201a" stroke-width="3"/>
+</g>`;
+export const cover = `<svg class="cover" viewBox="0 0 560 300" role="img" aria-label="「東京といえば」に、3人は東京タワー、1人だけ耳のある人がディズニーと答えている絵">
+<circle cx="280" cy="190" r="190" fill="#ffe680"/>
+<g><path d="M150 14h260a10 10 0 0 1 10 10v38a10 10 0 0 1-10 10H294l-14 15-14-15H150a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="#23201a"/><text x="280" y="52" text-anchor="middle" font-size="25" font-weight="800" fill="#ffd52e">東京といえば？</text></g>
+${person(72, 140, '#1f5fd6', '東京タワー')}${person(210, 128, '#12897b', '東京タワー')}${person(350, 128, '#8a8375', 'ディズニー', true)}${person(488, 140, '#e8743b', '東京タワー')}
+<path d="M0 280h560v20H0z" fill="#e0a800"/></svg>`;

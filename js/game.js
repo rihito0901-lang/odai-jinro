@@ -1,0 +1,202 @@
+// ゲームの進行とルール。画面や通信は知らない純粋な処理だけを置く。
+import { TOPICS } from './topics.js';
+
+export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10] };
+export const MIN_PLAYERS = 3, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
+
+export const defaultSettings = () => ({
+  wolves: 1,          // 人狼の人数
+  goal: 3,            // 市民の勝ちに必要な一致の数
+  every: 2,           // 何問ごとに投票するか
+  catchAll: true,     // true: 人狼を全員見つけたら市民の勝ち / false: 1人見つけたら勝ち
+  topics: '',         // 自作のお題(1行に1つ)
+  onlyMine: false,    // 自作のお題だけを使う
+});
+
+const clean = (v, max) => typeof v === 'string' ? [...v.replace(/\s+/g, ' ').trim()].slice(0, max).join('') : '';
+const shuffle = (a, rnd) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const alive = s => s.players.filter(p => p.alive);
+const byId = (s, id) => s.players.find(p => p.id === id);
+const myTopics = s => s.settings.topics.split('\n').map(t => clean(t, 40)).filter(Boolean);
+
+export const maxWolves = n => Math.max(1, Math.floor((n - 1) / 2));
+/** スキップが成立する人数。4人なら2人、3人なら2人 */
+export const skipNeed = n => Math.ceil(n / 2);
+
+export function createGame(code, hostToken, hostName) {
+  const s = { code, phase: 'lobby', settings: defaultSettings(), players: [], seq: 0, deck: [],
+    qNo: 0, qId: 0, topic: '', clears: 0, sinceVote: 0, matched: null, votes: {}, ballot: null, outcome: null, removed: null };
+  addPlayer(s, hostToken, hostName); s.players[0].host = true;
+  return s;
+}
+
+/** 参加または復帰。満員なら null */
+export function addPlayer(s, token, rawName) {
+  let p = s.players.find(x => x.token === token);
+  if (p) { p.online = true; return p; }
+  if (s.players.length >= MAX_PLAYERS) return null;
+  const base = clean(rawName, NAME_MAX) || 'ななし'; let name = base;
+  for (let i = 2; s.players.some(x => x.name === name); i++) name = base + i;
+  p = { id: 'p' + (++s.seq), token, name, host: false, online: true, alive: false, role: null, ready: false, answer: null, out: null };
+  s.players.push(p);
+  return p;
+}
+
+export function setOnline(s, id, on) { const p = byId(s, id); if (p) p.online = on; }
+
+/** なぜ始められないか。始められるなら空文字 */
+export function startProblem(s) {
+  const n = s.players.length;
+  if (n < MIN_PLAYERS) return `あと${MIN_PLAYERS - n}人で始められます`;
+  if (s.settings.wolves > maxWolves(n)) return `${n}人なら人狼は${maxWolves(n)}人までです`;
+  if (s.settings.onlyMine && !myTopics(s).length) return '自作のお題を1つ以上書いてください';
+  return '';
+}
+
+function start(s, rnd) {
+  const order = shuffle(s.players.map(p => p.id), rnd), wolves = new Set(order.slice(0, s.settings.wolves));
+  for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
+  Object.assign(s, { phase: 'roles', deck: [], qNo: 0, clears: 0, sinceVote: 0, votes: {}, ballot: null, outcome: null, removed: null, matched: null });
+}
+
+function drawTopic(s, rnd) {
+  if (!s.deck.length) {
+    const mine = myTopics(s);
+    s.deck = shuffle([...new Set(s.settings.onlyMine ? mine : [...mine, ...TOPICS])], rnd);
+    if (s.deck.length > 1 && s.deck.at(-1) === s.topic) s.deck.unshift(s.deck.pop());
+  }
+  s.topic = s.deck.pop(); s.qId++;
+  for (const p of s.players) p.answer = null;
+}
+
+function nextQuestion(s, rnd) { s.phase = 'answer'; s.qNo++; s.matched = null; s.ballot = null; s.removed = null; drawTopic(s, rnd); }
+
+function win(s, side, reason) { s.phase = 'over'; s.outcome = { side, reason }; }
+
+/** 人数による決着を調べる。決着したら true */
+function checkCount(s) {
+  const w = alive(s).filter(p => p.role === 'wolf').length, c = alive(s).length - w;
+  const caught = s.players.some(p => p.role === 'wolf' && p.out === 'vote');
+  if (w === 0) win(s, 'citizen', caught ? 'caught' : 'left');
+  else if (!s.settings.catchAll && caught) win(s, 'citizen', 'caught');
+  else if (w >= c) win(s, 'wolf', 'count');
+  else return false;
+  return true;
+}
+
+function closeVote(s) {
+  const voters = alive(s), counts = {}; let skips = 0;
+  for (const p of voters) { const v = s.votes[p.id] ?? 'skip'; if (v === 'skip') skips++; else counts[v] = (counts[v] || 0) + 1; }
+  const result = { skips, need: skipNeed(voters.length), rows: voters.map(p => ({ from: p.id, to: s.votes[p.id] ?? 'skip' })), kind: 'skip', out: null };
+  if (skips < result.need) {
+    const top = Math.max(...Object.values(counts)), first = Object.keys(counts).filter(k => counts[k] === top);
+    if (first.length > 1) result.kind = 'tie';
+    else { result.kind = 'out'; result.out = first[0]; const p = byId(s, first[0]); p.alive = false; p.out = 'vote'; }
+  }
+  s.ballot = result; s.sinceVote = 0; s.phase = 'ballot';
+}
+
+/** 全員がそろったら次の場面へ進める */
+function settle(s, rnd) {
+  const live = alive(s);
+  if (s.phase === 'roles' && live.every(p => p.ready)) nextQuestion(s, rnd);
+  else if (s.phase === 'answer' && live.every(p => p.answer !== null)) s.phase = 'judge';
+  else if (s.phase === 'vote') {
+    const v = live.map(p => s.votes[p.id]);
+    if (v.filter(x => x === 'skip').length >= skipNeed(live.length) || v.every(Boolean)) closeVote(s);
+  }
+}
+
+const inRange = (v, [a, b]) => Number.isInteger(v) && v >= a && v <= b;
+
+function setSettings(s, patch) {
+  if (!patch || typeof patch !== 'object') return;
+  for (const k of ['wolves', 'goal', 'every']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
+  for (const k of ['catchAll', 'onlyMine']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  if (typeof patch.topics === 'string') s.settings.topics = patch.topics.slice(0, 4000);
+}
+
+/** 1人の操作を反映する。受け付けない操作は何も変えない */
+export function act(s, pid, a, rnd = Math.random) {
+  const me = byId(s, pid); if (!me || !a || typeof a !== 'object') return;
+  const gm = me.host;
+  switch (a.do) {
+    case 'ready': if (s.phase === 'roles' && me.alive) me.ready = true; break;
+    case 'answer': {
+      const text = clean(a.text, ANSWER_MAX);
+      if (s.phase === 'answer' && me.alive && me.answer === null && a.q === s.qId && text) me.answer = text;
+      break;
+    }
+    case 'vote':
+      if (s.phase === 'vote' && me.alive && a.q === s.qId && !s.votes[pid] && (a.to === 'skip' || (a.to !== pid && byId(s, a.to)?.alive))) s.votes[pid] = a.to;
+      break;
+    case 'leave': if (!gm) return remove(s, pid, rnd); break;
+  }
+  if (gm) switch (a.do) {
+    case 'settings': if (s.phase === 'lobby') setSettings(s, a.patch); break;
+    case 'start': if (s.phase === 'lobby' && !startProblem(s)) start(s, rnd); break;
+    case 'topic': if (s.phase === 'answer' && a.q === s.qId) drawTopic(s, rnd); break;
+    case 'force': // 待たずに進める
+      if (s.phase === 'roles') alive(s).forEach(p => p.ready = true);
+      else if (s.phase === 'answer' && a.q === s.qId) s.phase = 'judge';
+      else if (s.phase === 'vote') closeVote(s);
+      break;
+    case 'judge':
+      if (s.phase !== 'judge' || a.q !== s.qId || typeof a.match !== 'boolean') break;
+      s.matched = a.match; s.sinceVote++; if (a.match) s.clears++;
+      s.phase = 'result';
+      break;
+    case 'next':
+      if (s.phase === 'result') {
+        if (s.clears >= s.settings.goal) win(s, 'citizen', 'goal');
+        else if (s.sinceVote >= s.settings.every) { s.phase = 'vote'; s.votes = {}; }
+        else nextQuestion(s, rnd);
+      } else if (s.phase === 'ballot') { if (s.ballot.kind !== 'out' || !checkCount(s)) nextQuestion(s, rnd); }
+      break;
+    case 'kick': if (a.id !== pid) return remove(s, a.id, rnd); break;
+    case 'lobby':
+      if (s.phase !== 'over') break;
+      s.phase = 'lobby'; s.outcome = null;
+      s.players = s.players.filter(p => p.online);
+      for (const p of s.players) Object.assign(p, { role: null, alive: false, answer: null, out: null });
+      break;
+  }
+  settle(s, rnd);
+}
+
+/** 退出。ゲーム中なら脱落として扱い、人数の決着も調べる */
+function remove(s, id, rnd) {
+  const p = byId(s, id); if (!p || p.host) return;
+  if (s.phase === 'lobby' || !p.role) { s.players = s.players.filter(x => x !== p); return; }
+  if (s.phase === 'over') { p.online = false; return; }
+  if (!p.alive) return;
+  p.alive = false; p.out = 'left'; s.removed = p.id;
+  delete s.votes[id];
+  for (const k in s.votes) if (s.votes[k] === id) delete s.votes[k]; // その人への票は入れ直し
+  if (s.phase === 'ballot' && s.ballot.kind === 'out') return;       // 投票結果を見せてから決着を調べる
+  if (!checkCount(s)) settle(s, rnd);
+}
+
+/** その人に見せてよい情報だけを取り出す */
+export function viewFor(s, pid) {
+  const me = byId(s, pid); if (!me) return null;
+  const over = s.phase === 'over', shown = ['judge', 'result'].includes(s.phase), n = alive(s).length;
+  return {
+    code: s.code, phase: s.phase, qNo: s.qNo, qId: s.qId, topic: s.topic, clears: s.clears, matched: s.matched, removed: s.removed,
+    settings: me.host ? s.settings : { ...s.settings, topics: '' },
+    myTopicCount: myTopics(s).length,
+    untilVote: s.settings.every - s.sinceVote,
+    problem: s.phase === 'lobby' ? startProblem(s) : '',
+    outcome: s.outcome,
+    ballot: ['ballot', 'over'].includes(s.phase) ? s.ballot : null,
+    vote: s.phase === 'vote' ? { done: Object.keys(s.votes).length, total: n, skips: Object.values(s.votes).filter(v => v === 'skip').length, need: skipNeed(n), mine: s.votes[pid] || null } : null,
+    me: { id: me.id, name: me.name, host: me.host, alive: me.alive, role: me.role, ready: me.ready, answer: me.answer,
+      mates: me.role === 'wolf' ? s.players.filter(p => p.role === 'wolf' && p !== me).map(p => p.name) : [] },
+    players: s.players.map(p => ({
+      id: p.id, name: p.name, host: p.host, online: p.online, alive: p.alive, out: p.out, playing: !!p.role,
+      done: s.phase === 'answer' ? p.answer !== null : s.phase === 'roles' ? p.ready : s.phase === 'vote' ? !!s.votes[p.id] : false,
+      role: over || p.out === 'vote' ? p.role : null,
+      answer: shown && p.alive ? p.answer : null,
+    })),
+  };
+}

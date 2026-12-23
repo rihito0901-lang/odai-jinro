@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGame, addPlayer, act, viewFor, skipNeed, startProblem } from '../js/game.js';
+
+const setup = (n, patch = {}) => {
+  const s = createGame('ABCDE', 't1', 'P');
+  for (let i = 2; i <= n; i++) addPlayer(s, 't' + i, 'P');
+  act(s, 'p1', { do: 'settings', patch }); act(s, 'p1', { do: 'start' });
+  return s;
+};
+const live = s => s.players.filter(p => p.alive);
+const wolves = s => live(s).filter(p => p.role === 'wolf'), citizens = s => live(s).filter(p => p.role === 'citizen');
+const ready = s => live(s).forEach(p => act(s, p.id, { do: 'ready' }));
+const round = (s, match) => {
+  live(s).forEach(p => act(s, p.id, { do: 'answer', q: s.qId, text: 'あお' }));
+  assert.equal(s.phase, 'judge'); act(s, 'p1', { do: 'judge', q: s.qId, match }); act(s, 'p1', { do: 'next' });
+};
+const vote = (s, pick) => { for (const p of live(s)) act(s, p.id, { do: 'vote', q: s.qId, to: pick(p) }); };
+const lynch = (s, target) => vote(s, p => p === target ? live(s).find(x => x !== p).id : target.id);
+
+test('決めた数だけ一致したら市民の勝ち', () => {
+  const s = setup(3, { goal: 2, every: 5 }); ready(s);
+  round(s, true); round(s, false); assert.equal(s.clears, 1); round(s, true);
+  assert.deepEqual(s.outcome, { side: 'citizen', reason: 'goal' });
+});
+test('決めた問題数ごとに投票になる', () => {
+  const s = setup(4, { every: 2 }); ready(s); round(s, false); assert.equal(s.phase, 'answer'); round(s, false); assert.equal(s.phase, 'vote');
+});
+test('スキップは半数で成立(3人なら2人)', () => {
+  assert.deepEqual([3, 4, 5, 6].map(skipNeed), [2, 2, 3, 3]);
+  const s = setup(3, { every: 1 }); ready(s); round(s, false);
+  act(s, 'p1', { do: 'vote', q: s.qId, to: 'skip' }); assert.equal(s.phase, 'vote');
+  act(s, 'p2', { do: 'vote', q: s.qId, to: 'skip' }); assert.equal(s.ballot.kind, 'skip');
+  act(s, 'p1', { do: 'next' }); assert.equal(s.phase, 'answer'); assert.equal(live(s).length, 3);
+});
+test('人狼が釣れたら市民の勝ち', () => {
+  const s = setup(4, { every: 1 }); ready(s); round(s, false); lynch(s, wolves(s)[0]);
+  assert.equal(s.phase, 'ballot'); act(s, 'p1', { do: 'next' }); assert.deepEqual(s.outcome, { side: 'citizen', reason: 'caught' });
+});
+test('市民が釣れたら続行、同数になれば人狼の勝ち', () => {
+  const s = setup(4, { every: 1 }); ready(s); round(s, false); lynch(s, citizens(s)[0]); act(s, 'p1', { do: 'next' });
+  assert.equal(s.phase, 'answer'); round(s, false); lynch(s, citizens(s)[0]); act(s, 'p1', { do: 'next' });
+  assert.deepEqual(s.outcome, { side: 'wolf', reason: 'count' });
+});
+test('人狼2人と市民2人でも人狼の勝ち', () => {
+  const s = setup(5, { every: 1, wolves: 2 }); ready(s); round(s, false); lynch(s, citizens(s)[0]); act(s, 'p1', { do: 'next' });
+  assert.equal(s.outcome.side, 'wolf');
+});
+test('人狼が複数のときの決着は設定に従う', () => {
+  for (const catchAll of [true, false]) {
+    const s = setup(6, { every: 1, wolves: 2, catchAll }); ready(s); round(s, false); lynch(s, wolves(s)[0]); act(s, 'p1', { do: 'next' });
+    assert.equal(s.phase, catchAll ? 'answer' : 'over');
+  }
+});
+test('同数の投票ならだれも脱落しない', () => {
+  const s = setup(4, { every: 1 }); ready(s); round(s, false); vote(s, p => ['p1', 'p2'].includes(p.id) ? 'p3' : 'p1');
+  assert.equal(s.ballot.kind, 'tie'); assert.equal(live(s).length, 4);
+});
+test('脱落したGMも進行できる', () => {
+  let s; do { s = setup(5, { every: 1 }); } while (s.players[0].role === 'wolf');
+  ready(s); round(s, false); lynch(s, s.players[0]); act(s, 'p1', { do: 'next' }); assert.equal(s.phase, 'answer');
+  round(s, true); assert.equal(s.clears, 1); act(s, 'p1', { do: 'vote', q: s.qId, to: 'p2' }); assert.deepEqual(s.votes, {});
+});
+test('他人の役職と回答は公開まで見えない', () => {
+  const s = setup(4); ready(s); act(s, 'p2', { do: 'answer', q: s.qId, text: 'ひみつ' });
+  const c = citizens(s).find(p => p.id !== 'p2'), json = JSON.stringify(viewFor(s, c.id));
+  assert.ok(!json.includes('ひみつ')); assert.ok(!json.includes('wolf')); assert.ok(!json.includes('token'));
+});
+test('GM以外は進行できず、古いお題への回答は無視する', () => {
+  const s = setup(3); ready(s); const old = s.qId;
+  act(s, 'p2', { do: 'force', q: old }); assert.equal(s.phase, 'answer');
+  act(s, 'p1', { do: 'topic', q: old }); act(s, 'p2', { do: 'answer', q: old, text: 'あお' });
+  assert.equal(s.players[1].answer, null); assert.equal(s.qNo, 1);
+});
+test('抜けた人を待たずに進み、人数で決着もする', () => {
+  const s = setup(5); ready(s); const [a, b, c] = citizens(s).filter(p => !p.host);
+  live(s).filter(p => p !== a).forEach(p => act(s, p.id, { do: 'answer', q: s.qId, text: 'x' }));
+  act(s, a.id, { do: 'leave' }); assert.equal(s.phase, 'judge');
+  act(s, 'p1', { do: 'kick', id: b.id }); assert.equal(s.phase, 'judge');
+  if (c) { act(s, 'p1', { do: 'kick', id: c.id }); assert.equal(s.outcome.side, 'wolf'); }
+});
+test('途中参加は観戦になり、次のゲームから入る', () => {
+  const s = setup(3, { goal: 1 }); ready(s); const p = addPlayer(s, 'late', 'おそい'); assert.equal(p.alive, false);
+  round(s, true); act(s, 'p1', { do: 'lobby' }); act(s, 'p1', { do: 'start' }); assert.equal(live(s).length, 4);
+});
+test('人数に対して人狼が多すぎると始められない', () => {
+  const s = createGame('A', 't', 'P'); assert.ok(startProblem(s)); addPlayer(s, 'b', 'P'); addPlayer(s, 'c', 'P');
+  assert.equal(startProblem(s), ''); act(s, 'p1', { do: 'settings', patch: { wolves: 2 } }); assert.ok(startProblem(s));
+});
