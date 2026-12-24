@@ -1,5 +1,5 @@
 // ゲームの進行とルール。画面や通信は知らない純粋な処理だけを置く。
-import { TOPICS } from './topics.js?v=9';
+import { TOPICS } from './topics.js?v=10';
 import { cleanDrawing } from './draw.js?v=3';
 
 export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10] };
