@@ -1,4 +1,4 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=5';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=6';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
 import { cover } from './art.js';
 import { svg, pad, COLORS, NAMES } from './draw.js?v=3';
