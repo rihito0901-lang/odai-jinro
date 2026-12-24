@@ -1,4 +1,4 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=3';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=4';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
 import { cover } from './art.js';
 import { svg, pad, COLORS, NAMES } from './draw.js?v=3';
@@ -62,7 +62,7 @@ async function openRoom(state, resume) {
   publish();
 }
 function createRoom(name) { const s = createGame(newCode(), 'host-' + crypto.randomUUID(), name); return openRoom(s, false); }
-function resumeRoom(state) { state.settings = { ...defaultSettings(), ...state.settings }; for (const p of state.players) p.online = p.host; return openRoom(state, true); }
+function resumeRoom(state) { state.wants ??= []; state.settings = { ...defaultSettings(), ...state.settings }; for (const p of state.players) p.online = p.host; return openRoom(state, true); }
 
 function enterRoom(code, name) {
   busy = '部屋につないでいます'; error = ''; render();
@@ -116,7 +116,7 @@ function home() {
       <li>お題に合う答えを、文字か絵で1つ書きます。全員がそろうと一斉に公開されます。</li>
       <li>全員同じだとGMが認めたら1クリア。1人でも違えばノーカンです。</li>
       <li>人狼は、怪しまれないくらいに答えをずらして、一致をじゃまします。</li>
-      <li>怪しい人がいたら、だれでも「吊りたい！」を押せます（1問に1回まで）。押したら話し合いなしで、全員がいま怪しいと思う人に投票します。</li>
+      <li>怪しい人がいたら、「吊りたい！」を押します。半数が押したら話し合いなしで、全員がいま怪しいと思う人に投票します（1問に1回まで）。部屋の設定で「何問かに1回」の投票にもできます。</li>
       <li>目標の数だけクリアするか、人狼を見つけたら市民の勝ち。市民と人狼が同じ人数になったら人狼の勝ちです。</li>
       <li>部屋の設定で「人狼なし」にすると、2人から遊べます。人狼も投票もなしで、全員で答えをそろえて目標のクリア数をめざします。</li></ul></details>`],
   ]);
@@ -127,7 +127,7 @@ function topBar() {
   const v = view, s = v.settings; let h = '';
   if (v.phase !== 'lobby') {
     h += `<div class="stamps" role="img" aria-label="${s.goal}クリア中${v.clears}クリア">${Array.from({ length: s.goal }, (_, i) => `<i class="${i < v.clears ? 'on' : ''}"></i>`).join('')}</div>`;
-    h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : s.voteCall ? '「吊りたい」で投票' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
+    h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : s.voteCall ? '半数で吊り' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
     h += v.me.role && !coop() && !['roles', 'over'].includes(v.phase) ? '<button data-act="peek">役職</button>' : '<span></span>';
   }
   if (status !== 'open') h += '<p class="net" role="status">通信が切れました。つなぎ直しています。GMがほかのアプリを開いていると、戻るまで待つことがあります。</p>';
@@ -153,7 +153,7 @@ function lobby() {
     ['people', `<h2>参加者 ${n}人</h2>` + people(v.players, p => p.host ? 'GM' : p.online ? '' : '接続切れ')],
     ['set', `<h2>部屋の設定</h2>${gm ? seg('wolfMode', '人狼あり（3人から）', '人狼なし（2人から）') : ''}`
       + (coop() ? `<p>${gm ? '' : '人狼なしで遊びます。'}人狼も投票もなしで、全員で答えをそろえてクリアをめざします。</p><div class="set">${step('goal', '目標のクリア数', '回', LIMITS.goal[1])}</div>`
-      : `<div class="set">${step('wolves', '人狼の人数', '人', Math.max(s.wolves, Math.min(LIMITS.wolves[1], maxWolves(n))))}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}</div><p>人狼投票のしかた</p>${gm ? seg('voteCall', 'だれかが「吊りたい」と言ったとき', '決まった問題数ごと') : `<b>${s.voteCall ? 'だれかが「吊りたい」と言ったとき' : '決まった問題数ごと'}</b>`}${s.voteCall ? '' : `<div class="set">${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div>`}`)
+      : `<div class="set">${step('wolves', '人狼の人数', '人', Math.max(s.wolves, Math.min(LIMITS.wolves[1], maxWolves(n))))}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}</div><p>人狼投票のしかた</p>${gm ? seg('voteCall', '半数が「吊りたい」を選んだとき', '何問かに1回') : `<b>${s.voteCall ? '半数が「吊りたい」を選んだとき' : '何問かに1回'}</b>`}${s.voteCall ? '' : `<div class="set">${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div>`}`)
       + (!coop() && s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
     gm && ['topics', `<details><summary>お題を自分で足す</summary><textarea id="topics" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：うちのクラスといえば？"></textarea></details>`],
     gm && ['only', v.myTopicCount ? `<p>自作のお題：${v.myTopicCount}個</p>${seg('onlyMine', '自作だけ使う', '用意されたお題も使う')}` : ''],
@@ -203,7 +203,13 @@ function answer() {
 
 // 回答1つ分。文字なら文字列、絵なら線の配列
 const face = (a, who, cls = '') => typeof a === 'string' ? `<p class="${cls}">${e(a)}</p>` : svg(a, `${e(who)}の絵`);
-const callPart = () => ['call', view.canCall ? '<button class="hang" data-act="call" data-confirm="もう一度押すと、全員で投票します">吊りたい！</button>' : view.called && view.me.alive ? '<p class="wait note">この問題での吊りは終わりました</p>' : ''];
+const callPart = () => {
+  const c = view.call; let h = '';
+  if (c && view.me.alive) h = `<button class="hang" data-act="call" data-on="${c.mine ? '' : 1}" aria-pressed="${c.mine}" ${!c.mine && c.count + 1 >= c.need ? 'data-confirm="もう一度押すと、投票が始まります"' : ''}>${c.mine ? '「吊りたい」を取り消す' : '吊りたい！'}</button>`;
+  else if (view.called && view.me.alive) h = '<p class="wait note">この問題での吊りは終わりました</p>';
+  if (c) h += `<p class="wait note">吊りたい人 ${c.count}/${c.need}人　${c.need}人になったら全員で投票します</p>`;
+  return ['call', h];
+};
 
 const flips = () => `<div class="flips">${view.players.filter(p => p.alive || p.answer !== null).map((p, i) => { const a = p.answer, pic = a !== null && typeof a !== 'string'; return `<div class="flip"><b style="--i:${i}" class="${a === null ? 'none' : pic ? 'draw' : [...a].length > 7 ? 'long' : ''}" ${pic ? 'data-act="zoom"' : ''}>${a === null ? '無回答' : pic ? svg(a, `${e(p.name)}の絵`) : e(a)}</b><span>${e(p.name)}</span></div>`; }).join('')}</div>`;
 
@@ -229,7 +235,7 @@ function vote() {
   const cands = v.players.filter(p => p.alive && p.id !== v.me.id);
   paint([
     removedPart(), peekPart(),
-    ['head', `<p class="big">人狼だと思うのはだれ？</p>${call ? `<p>${v.caller === v.me.id ? 'あなた' : `${e(nameOf(v.caller))}さん`}が「吊りたい」と言いました。いま一番怪しいと思う人を選んでください。</p>` : `<p>${t.need}人がスキップすると、投票なしで続きます。</p>`}`],
+    ['head', `<p class="big">人狼だと思うのはだれ？</p>${call ? `<p>半数が「吊りたい」を選びました。いま一番怪しいと思う人を選んでください。</p>` : `<p>${t.need}人がスキップすると、投票なしで続きます。</p>`}`],
     ['cands', !v.me.alive ? watching() : t.mine
       ? `<p class="big">${t.mine === 'skip' ? 'スキップしました' : `${e(nameOf(t.mine))}さんに投票しました`}</p>`
       : `<div class="cands">${cands.map(p => `<button data-act="pick" data-id="${p.id}" aria-pressed="${pick === p.id}">${e(p.name)}</button>`).join('')}</div>${call ? '' : `<button class="skip" data-act="pick" data-id="skip" aria-pressed="${pick === 'skip'}">スキップする</button>`}`],
@@ -310,6 +316,7 @@ const actions = {
   step(d) { send({ do: 'settings', patch: { [d.k]: view.settings[d.k] + Number(d.d) } }); },
   flag(d) { send({ do: 'settings', patch: { [d.k]: !!d.v } }); },
   peek() { peek = !peek; render(); if (peek) scrollTo(0, 0); },
+  call(d) { send({ do: 'call', on: !!d.on }); },
   mode(d) { mode = d.v; local.set('mode', mode); render(); },
   color(d, b) { color = Number(d.c); for (const x of document.querySelectorAll('.ink')) x.setAttribute('aria-pressed', x === b); },
   undo() { draft.strokes.pop(); redraw?.(); },
@@ -320,7 +327,7 @@ const actions = {
   judge(d) { send({ do: 'judge', match: !!d.v }); },
   kick(d) { send({ do: 'kick', id: d.id }); },
 };
-for (const k of ['start', 'ready', 'force', 'topic', 'next', 'finish', 'call', 'lobby']) actions[k] = () => send({ do: k });
+for (const k of ['start', 'ready', 'force', 'topic', 'next', 'finish', 'lobby']) actions[k] = () => send({ do: k });
 
 document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]'); if (!b || b.disabled) return;
