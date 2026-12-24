@@ -9,8 +9,9 @@ export const defaultSettings = () => ({
   wolfMode: true,     // false: 人狼も投票もなしで、全員で協力してクリアをめざす
   wolves: 1,          // 人狼の人数
   goal: 3,            // 市民の勝ちに必要な一致の数
-  voteCall: true,     // true: 半数が「吊りたい」を選んだら全員で投票(スキップなし) / false: 決まった問題数ごとに投票(スキップあり)
-  every: 2,           // 何問ごとに投票するか(voteCall が false のとき)
+  voteCall: true,     // 半数が「吊りたい」を選んだら、全員で投票する(スキップなし)
+  periodic: 'force',  // 決まった問題数ごとの投票。'off': なし / 'force': 必ず投票(スキップなし) / 'skip': 半数がスキップしたら投票なし
+  every: 3,           // 何問ごとに投票するか。前の投票から数える
   catchAll: true,     // true: 人狼を全員見つけたら市民の勝ち / false: 1人見つけたら勝ち
   topics: '',         // 自作のお題(1行に1つ)
   onlyMine: false,    // 自作のお題だけを使う
@@ -29,7 +30,7 @@ export const skipNeed = n => Math.ceil(n / 2);
 export function createGame(code, hostToken, hostName) {
   const s = { code, phase: 'lobby', settings: defaultSettings(), players: [], seq: 0, deck: [],
     qNo: 0, qId: 0, topic: '', clears: 0, sinceVote: 0, matched: null, votes: {}, ballot: null, outcome: null, removed: null,
-    called: false, wants: [], back: null };
+    called: false, wants: [], back: null, skippable: false };
   addPlayer(s, hostToken, hostName); s.players[0].host = true;
   return s;
 }
@@ -53,6 +54,7 @@ export function startProblem(s) {
   const n = s.players.length, coop = !s.settings.wolfMode, min = coop ? MIN_COOP : MIN_PLAYERS;
   if (n < min) return `あと${min - n}人で始められます`;
   if (!coop && s.settings.wolves > maxWolves(n)) return `${n}人なら人狼は${maxWolves(n)}人までです`;
+  if (!coop && !s.settings.voteCall && s.settings.periodic === 'off') return '投票のしかたを1つは選んでください';
   if (s.settings.onlyMine && !myTopics(s).length) return '自作のお題を1つ以上書いてください';
   return '';
 }
@@ -94,10 +96,13 @@ function checkCount(s) {
 const canCall = s => s.settings.wolfMode && s.settings.voteCall && !s.called
   && (['answer', 'judge'].includes(s.phase) || (s.phase === 'result' && s.clears < s.settings.goal));
 
+/** 決まった問題数ごとの投票の番か */
+const voteDue = s => s.settings.wolfMode && s.settings.periodic !== 'off' && s.sinceVote >= s.settings.every;
+
 /** 結果発表の次。勝ち、投票、次の問題のどれか */
 function advance(s, rnd) {
   if (s.clears >= s.settings.goal) win(s, s.settings.wolfMode ? 'citizen' : 'coop', 'goal');
-  else if (s.settings.wolfMode && !s.settings.voteCall && s.sinceVote >= s.settings.every) { s.phase = 'vote'; s.votes = {}; }
+  else if (voteDue(s)) Object.assign(s, { phase: 'vote', votes: {}, back: null, skippable: s.settings.periodic === 'skip' });
   else nextQuestion(s, rnd);
 }
 
@@ -111,9 +116,9 @@ function afterBallot(s, rnd) {
 }
 
 function closeVote(s) {
-  const forced = s.settings.voteCall, voters = alive(s), counts = {}; let skips = 0;
+  const forced = !s.skippable, voters = alive(s), counts = {}; let skips = 0;
   for (const p of voters) { const v = s.votes[p.id] ?? 'skip'; if (v === 'skip') skips++; else counts[v] = (counts[v] || 0) + 1; }
-  const result = { skips, need: skipNeed(voters.length), rows: voters.map(p => ({ from: p.id, to: s.votes[p.id] ?? 'skip' })), kind: 'skip', out: null };
+  const result = { skips, need: skipNeed(voters.length), skippable: s.skippable, rows: voters.map(p => ({ from: p.id, to: s.votes[p.id] ?? 'skip' })), kind: 'skip', out: null };
   if (forced && skips === voters.length) result.kind = 'tie';
   else if (forced || skips < result.need) {
     const top = Math.max(...Object.values(counts)), first = Object.keys(counts).filter(k => counts[k] === top);
@@ -130,13 +135,13 @@ const wanting = s => alive(s).filter(p => s.wants.includes(p.id));
 function settle(s, rnd) {
   const live = alive(s);
   if (canCall(s) && wanting(s).length >= skipNeed(live.length)) { // 半数が「吊りたい」なら強制投票
-    Object.assign(s, { back: s.phase, phase: 'vote', votes: {}, called: true, wants: [] }); return;
+    Object.assign(s, { back: s.phase, phase: 'vote', votes: {}, called: true, wants: [], skippable: false }); return;
   }
   if (s.phase === 'roles' && live.every(p => p.ready)) nextQuestion(s, rnd);
   else if (s.phase === 'answer' && live.every(p => p.answer !== null)) s.phase = 'judge';
   else if (s.phase === 'vote') {
     const v = live.map(p => s.votes[p.id]);
-    if (v.every(Boolean) || !s.settings.voteCall && v.filter(x => x === 'skip').length >= skipNeed(live.length)) closeVote(s);
+    if (v.every(Boolean) || s.skippable && v.filter(x => x === 'skip').length >= skipNeed(live.length)) closeVote(s);
   }
 }
 
@@ -146,6 +151,7 @@ function setSettings(s, patch) {
   if (!patch || typeof patch !== 'object') return;
   for (const k of ['wolves', 'goal', 'every']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
   for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  if (['off', 'force', 'skip'].includes(patch.periodic)) s.settings.periodic = patch.periodic;
   if (typeof patch.topics === 'string') s.settings.topics = patch.topics.slice(0, 4000);
 }
 
@@ -164,7 +170,7 @@ export function act(s, pid, a, rnd = Math.random) {
       if (a.q === s.qId && me.alive && canCall(s) && typeof a.on === 'boolean') s.wants = s.wants.filter(id => id !== pid).concat(a.on ? pid : []);
       break;
     case 'vote':
-      if (s.phase === 'vote' && me.alive && a.q === s.qId && !s.votes[pid] && ((a.to === 'skip' && !s.settings.voteCall) || (a.to !== pid && byId(s, a.to)?.alive))) s.votes[pid] = a.to;
+      if (s.phase === 'vote' && me.alive && a.q === s.qId && !s.votes[pid] && ((a.to === 'skip' && s.skippable) || (a.to !== pid && byId(s, a.to)?.alive))) s.votes[pid] = a.to;
       break;
     case 'leave': if (!gm) return remove(s, pid, rnd); break;
   }
@@ -219,12 +225,12 @@ export function viewFor(s, pid) {
     code: s.code, phase: s.phase, qNo: s.qNo, qId: s.qId, topic: s.topic, clears: s.clears, matched: s.matched, removed: s.removed,
     settings: me.host ? s.settings : { ...s.settings, topics: '' },
     myTopicCount: myTopics(s).length,
-    untilVote: s.settings.every - s.sinceVote,
+    untilVote: s.settings.wolfMode && s.settings.periodic !== 'off' ? Math.max(0, s.settings.every - s.sinceVote) : null, // null: 決まった投票はない
     problem: s.phase === 'lobby' ? startProblem(s) : '',
     outcome: s.outcome,
     call: canCall(s) ? { count: wanting(s).length, need: skipNeed(n), mine: s.wants.includes(pid) } : null, called: s.called,
     ballot: ['ballot', 'over'].includes(s.phase) ? s.ballot : null,
-    vote: s.phase === 'vote' ? { done: Object.keys(s.votes).length, total: n, skips: Object.values(s.votes).filter(v => v === 'skip').length, need: skipNeed(n), mine: s.votes[pid] || null } : null,
+    vote: s.phase === 'vote' ? { skippable: s.skippable, called: !!s.back, done: Object.keys(s.votes).length, total: n, skips: Object.values(s.votes).filter(v => v === 'skip').length, need: skipNeed(n), mine: s.votes[pid] || null } : null,
     me: { id: me.id, name: me.name, host: me.host, alive: me.alive, role: me.role, ready: me.ready, answer: me.answer,
       mates: me.role === 'wolf' ? s.players.filter(p => p.role === 'wolf' && p !== me).map(p => p.name) : [] },
     players: s.players.map(p => ({

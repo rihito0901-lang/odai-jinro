@@ -58,6 +58,7 @@ details{border-top:3px solid var(--line);padding-top:12px}summary{font-weight:80
 .step{display:grid;grid-template-columns:48px 44px 48px;align-items:center;text-align:center;font-weight:800;font-size:20px}
 .step button{padding:0;font-size:22px}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}.seg.three button{padding:8px 4px}
 .seg button[aria-pressed=true]{background:#23201a;color:#fff}
 .seg button{font-size:15px;line-height:1.3}
 

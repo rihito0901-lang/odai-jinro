@@ -5,7 +5,7 @@ import { createGame, addPlayer, act, viewFor, skipNeed, startProblem } from '../
 const setup = (n, patch = {}) => {
   const s = createGame('ABCDE', 't1', 'P');
   for (let i = 2; i <= n; i++) addPlayer(s, 't' + i, 'P');
-  act(s, 'p1', { do: 'settings', patch: 'every' in patch ? { voteCall: false, ...patch } : patch }); act(s, 'p1', { do: 'start' });
+  act(s, 'p1', { do: 'settings', patch: { periodic: 'every' in patch ? 'skip' : 'off', voteCall: !('every' in patch), ...patch } }); act(s, 'p1', { do: 'start' });
   return s;
 };
 const live = s => s.players.filter(p => p.alive);
@@ -144,3 +144,15 @@ test('「吊りたい」は次の問題に残り、人が抜けて半数にな�
   act(s, 'p2', { do: 'call', q: s.qId, on: true }); round(s, false); act(s, 'p3', { do: 'call', q: s.qId, on: true });
   assert.equal(s.phase, 'answer'); assert.equal(viewFor(s, 'p1').call.count, 2); act(s, 'p5', { do: 'leave' }); assert.equal(s.phase, 'vote');
 });
+test('決まった問題数で強制投票になり、スキップできない', () => {
+  const s = setup(5, { every: 2, periodic: 'force' }); ready(s); round(s, false); assert.equal(s.phase, 'answer'); round(s, false); assert.equal(s.phase, 'vote');
+  act(s, 'p1', { do: 'vote', q: s.qId, to: 'skip' }); assert.deepEqual(s.votes, {});
+  lynch(s, citizens(s)[0]); assert.equal(s.ballot.kind, 'out'); act(s, 'p1', { do: 'next' }); assert.equal(s.phase, 'answer');
+  round(s, false); round(s, false); assert.equal(s.phase, 'vote');
+});
+test('強制投票と「吊りたい」は一緒に使え、数え直しになる', () => {
+  const s = setup(6, { every: 2, periodic: 'force', voteCall: true }); ready(s); round(s, false); call(s); assert.equal(s.phase, 'vote');
+  lynch(s, citizens(s)[0]); act(s, 'p1', { do: 'next' }); assert.equal(s.phase, 'answer');
+  round(s, false); assert.equal(s.phase, 'answer'); round(s, false); assert.equal(s.phase, 'vote'); assert.equal(viewFor(s, 'p1').vote.called, false);
+});
+test('投票のしかたが1つもないと始められない', () => { assert.equal(setup(4, { voteCall: false, periodic: 'off' }).phase, 'lobby'); });
