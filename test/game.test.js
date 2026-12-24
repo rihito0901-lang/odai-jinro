@@ -5,7 +5,7 @@ import { createGame, addPlayer, act, viewFor, skipNeed, startProblem } from '../
 const setup = (n, patch = {}) => {
   const s = createGame('ABCDE', 't1', 'P');
   for (let i = 2; i <= n; i++) addPlayer(s, 't' + i, 'P');
-  act(s, 'p1', { do: 'settings', patch }); act(s, 'p1', { do: 'start' });
+  act(s, 'p1', { do: 'settings', patch: 'every' in patch ? { voteCall: false, ...patch } : patch }); act(s, 'p1', { do: 'start' });
   return s;
 };
 const live = s => s.players.filter(p => p.alive);
@@ -108,3 +108,31 @@ test('人狼なしは途中で終えられ、1人になったら終わる', () =
   act(s, 'p2', { do: 'leave' }); assert.deepEqual(s.outcome, { side: 'coop', reason: 'left' });
 });
 test('人狼ありは2人では始められない', () => { assert.equal(setup(2).phase, 'lobby'); });
+const answerAll = s => live(s).forEach(p => act(s, p.id, { do: 'answer', q: s.qId, text: 'x' }));
+test('「吊りたい」で全員投票になり、スキップできず、1問に1回まで', () => {
+  const s = setup(5); ready(s); act(s, 'p2', { do: 'answer', q: s.qId, text: 'あお' });
+  const q = s.qId; act(s, 'p3', { do: 'call', q }); assert.equal(s.phase, 'vote'); assert.equal(s.caller, 'p3');
+  act(s, 'p1', { do: 'vote', q, to: 'skip' }); assert.deepEqual(s.votes, {});
+  const target = citizens(s).find(p => p.id === 'p2') || citizens(s)[0]; lynch(s, target); assert.equal(s.ballot.out, target.id);
+  act(s, 'p1', { do: 'next' }); assert.equal(s.phase, 'answer'); assert.equal(s.qId, q); assert.equal(target.answer, null);
+  act(s, live(s)[0].id, { do: 'call', q }); assert.equal(s.phase, 'answer');
+  answerAll(s); assert.equal(s.phase, 'judge');
+});
+test('判定の前と後にも吊れて、人狼が釣れたら市民の勝ち', () => {
+  for (const at of ['judge', 'result']) {
+    const s = setup(4); ready(s); answerAll(s); if (at === 'result') act(s, 'p1', { do: 'judge', q: s.qId, match: false });
+    act(s, 'p2', { do: 'call', q: s.qId }); vote(s, p => ['p1', 'p2'].includes(p.id) ? 'p3' : 'p1'); assert.equal(s.ballot.kind, 'tie');
+    const n = s.qNo; act(s, 'p1', { do: 'next' }); assert.equal(s.phase, at === 'judge' ? 'judge' : 'answer');
+    if (at === 'judge') { act(s, 'p1', { do: 'judge', q: s.qId, match: false }); act(s, 'p1', { do: 'next' }); }
+    assert.equal(s.qNo, n + 1); act(s, 'p2', { do: 'call', q: s.qId }); lynch(s, wolves(s)[0]); act(s, 'p1', { do: 'next' });
+    assert.deepEqual(s.outcome, { side: 'citizen', reason: 'caught' });
+  }
+});
+test('問題数が進んでも、自動では投票にならない', () => { const s = setup(4); ready(s); for (let i = 0; i < 5; i++) round(s, false); assert.equal(s.phase, 'answer'); });
+test('絵で回答でき、おかしな絵は受け付けない', () => {
+  const s = setup(3); ready(s); const q = s.qId, draw = [{ c: 1, p: [0, 0, 600, 400] }];
+  for (const bad of [[], [{ c: 9, p: [1, 1] }], [{ c: 0, p: [1] }], [{ c: 0, p: ['"', 1] }], [{ c: 0, p: [601, 1] }], [{ c: 0, p: Array(4002).fill(1) }], 'x'])
+    act(s, 'p2', { do: 'answer', q, draw: bad });
+  assert.equal(s.players[1].answer, null); act(s, 'p2', { do: 'answer', q, draw }); assert.deepEqual(s.players[1].answer, draw);
+  assert.ok(!JSON.stringify(viewFor(s, 'p3')).includes('600,400')); act(s, 'p1', { do: 'force', q }); assert.deepEqual(viewFor(s, 'p3').players[1].answer, draw);
+});

@@ -1,5 +1,5 @@
 // 通信。部屋を作った人(GM)の端末が親になり、全員が親へ直接つなぐ(WebRTC)。
-const PREFIX = 'odaijinro1-', ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const PREFIX = 'odaijinro2-', ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const PING = 4000, DEAD = 15000;
 export const CODE_LENGTH = 5;
 export const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(CODE_LENGTH)), n => ABC[n % ABC.length]).join('');
@@ -93,7 +93,8 @@ export function join(code, token, name, on) {
     try { peer = await openPeer(); } catch (e) { return end(e); }
     if (dead) return peer.destroy();
     peer.on('error', end);
-    const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+    // 絵が入ると大きくなるので、自動で分割して送る binary を使う
+    const c = peer.connect(PREFIX + code, { reliable: true, serialization: 'binary' });
     timer = setTimeout(() => end(new Error('timeout')), 15000);
     let seen = 0;
     c.on('open', () => { clearTimeout(timer); conn = c; seen = Date.now(); c.send({ t: 'hi', token, name });
