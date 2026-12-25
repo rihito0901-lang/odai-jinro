@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, addPlayer, act, viewFor, skipNeed, startProblem } from '../js/game.js';
+import { PAIRS } from '../js/words.js';
 
 const setup = (n, patch = {}) => {
   const s = createGame('ABCDE', 't1', 'P');
@@ -156,3 +157,94 @@ test('強制投票と「吊りたい」は一緒に使え、数え直しにな�
   round(s, false); assert.equal(s.phase, 'answer'); round(s, false); assert.equal(s.phase, 'vote'); assert.equal(viewFor(s, 'p1').vote.called, false);
 });
 test('投票のしかたが1つもないと始められない', () => { assert.equal(setup(4, { voteCall: false, periodic: 'off' }).phase, 'lobby'); });
+
+// ---- ワードウルフ ----
+const word = (n, patch = {}) => {
+  const s = createGame('ABCDE', 't1', 'P'); for (let i = 2; i <= n; i++) addPlayer(s, 't' + i, 'P');
+  act(s, 'p1', { do: 'settings', patch: { game: 'word', words: 'ハンバーガー、サンドイッチ', onlyMyWords: true, ...patch } }); act(s, 'p1', { do: 'start' });
+  return s;
+};
+const go = (s, id, a) => act(s, id, { q: s.qId, ...a });
+const allReady = s => { for (const p of live(s)) go(s, p.id, { do: 'ready' }); };
+const speak = (s, text = 'おいしい') => go(s, s.word.order[s.word.idx], { do: 'say', text });
+const talkAll = s => { allReady(s); while (s.phase === 'talk') speak(s); };
+const elect = (s, target) => { const q = s.qId; for (const p of live(s)) act(s, p.id, { q, do: 'vote', to: p === target ? live(s).find(x => x !== p).id : target.id }); };
+const toGuess = (n = 4, patch) => { const s = word(n, patch); talkAll(s); const w = wolves(s)[0]; elect(s, w); go(s, 'p1', { do: 'next' }); return [s, w]; };
+
+test('ワードウルフ: 人狼だけ違う言葉で、本人にも役職を知らせない', () => {
+  const s = word(4), views = s.players.map(p => viewFor(s, p.id)), odd = views.filter(v => v.word.mine === s.word.wolf);
+  assert.equal(odd.length, 1); assert.notEqual(s.word.citizen, s.word.wolf);
+  for (const v of views) {
+    assert.equal(v.me.role, null); assert.ok(v.players.every(p => p.role === null)); assert.equal(v.word.side, null);
+    assert.ok(!JSON.stringify(v).includes(v.word.mine === s.word.wolf ? s.word.citizen : s.word.wolf) || v.me.host); // GMは自作のペアを書いた本人
+    assert.deepEqual(v.me.mates, []);
+  }
+});
+test('ワードウルフ: 決めた周数を順番に話したら投票', () => {
+  const s = word(4, { rounds: 2 }); allReady(s); assert.equal(s.phase, 'talk'); const first = s.word.order[0];
+  go(s, s.word.order[1], { do: 'say', text: 'わりこみ' }); assert.equal(s.word.hints.length, 0);
+  go(s, first, { do: 'say', text: 'これは' + s.word[s.players.find(p => p.id === first).role] }); assert.equal(s.word.hints.length, 0); // 言葉そのものは書けない
+  for (let i = 0; i < 8; i++) { assert.equal(s.phase, 'talk'); speak(s); }
+  assert.equal(s.phase, 'wvote'); assert.deepEqual(s.word.hints.map(h => h.id), [...s.word.order, ...s.word.order]);
+});
+test('ワードウルフ: 市民を選んだら人狼の勝ちで、人狼に1勝', () => {
+  const s = word(4); talkAll(s); const w = wolves(s)[0]; elect(s, citizens(s)[0]); go(s, 'p1', { do: 'next' });
+  assert.deepEqual(s.outcome, { side: 'wolf', reason: 'wrong' });
+  for (const p of viewFor(s, 'p1').players) assert.equal(p.wins, p.id === w.id ? 1 : 0);
+});
+test('ワードウルフ: 逆転チャンスなしなら、見つけた時点で市民の勝ち', () => {
+  const s = word(4, { comeback: false }); talkAll(s); elect(s, wolves(s)[0]); go(s, 'p1', { do: 'next' });
+  assert.deepEqual(s.outcome, { side: 'citizen', reason: 'caught' });
+});
+test('ワードウルフ: 完全一致なら判断なしで逆転', () => {
+  const [s, w] = toGuess(); assert.equal(s.phase, 'guess');
+  go(s, citizens(s)[0].id, { do: 'guess', text: s.word.citizen }); assert.equal(s.phase, 'guess');
+  go(s, w.id, { do: 'guess', text: ' ' + s.word.citizen }); assert.deepEqual(s.outcome, { side: 'wolf', reason: 'exact' });
+});
+test('ワードウルフ: 書き方が違えば市民の過半数で決める', () => {
+  for (const ok of [true, false]) {
+    const [s, w] = toGuess(); go(s, w.id, { do: 'guess', text: 'ばーがー' }); assert.equal(s.phase, 'wjudge');
+    assert.ok(!JSON.stringify({ ...viewFor(s, w.id), settings: 0 }).includes(s.word.citizen));
+    go(s, w.id, { do: 'verdict', ok: true }); assert.deepEqual(s.word.verdicts, {});
+    const c = citizens(s); go(s, c[0].id, { do: 'verdict', ok }); assert.equal(s.phase, 'wjudge'); go(s, c[1].id, { do: 'verdict', ok });
+    assert.equal(s.outcome.side, ok ? 'wolf' : 'citizen');
+  }
+});
+test('ワードウルフ: 声で答えられるのは通話のときだけ', () => {
+  for (const talk of ['text', 'voice']) { const [s, w] = toGuess(4, { talk }); go(s, w.id, { do: 'guess', voice: true }); assert.equal(s.phase, talk === 'voice' ? 'wjudge' : 'guess'); }
+});
+test('ワードウルフ: 同票なら決選投票、また割れたら人狼の勝ち', () => {
+  const s = word(4); talkAll(s); const split = () => { const q = s.qId; for (const p of live(s)) act(s, p.id, { q, do: 'vote', to: ['p1', 'p3'].includes(p.id) ? 'p2' : 'p1' }); };
+  split(); assert.equal(s.word.ballot.kind, 'tie'); go(s, 'p1', { do: 'next' });
+  assert.deepEqual([...viewFor(s, 'p3').word.vote.cands].sort(), ['p1', 'p2']); go(s, 'p3', { do: 'vote', to: 'p4' }); assert.deepEqual(s.votes, {});
+  split(); go(s, 'p1', { do: 'next' }); assert.deepEqual(s.outcome, { side: 'wolf', reason: 'split' });
+});
+test('ワードウルフ: だれがいつ抜けても止まらない', () => {
+  for (let i = 0; i < 400; i++) {
+    const s = word(3 + i % 4, { rounds: 2 }), steps = i % 23;
+    allReady(s); for (let k = 0; k < steps && s.phase === 'talk'; k++) speak(s);
+    const gone = s.players[1 + i % (s.players.length - 1)]; act(s, gone.id, { do: 'leave' });
+    if (s.phase === 'over') { assert.equal(s.outcome.side, 'none'); continue; }
+    assert.ok(!s.word.order.includes(gone.id));
+    for (let k = 0; k < 40 && s.phase !== 'over'; k++) {
+      s.players.forEach(p => viewFor(s, p.id));
+      if (s.phase === 'talk') speak(s); else go(s, 'p1', { do: s.phase === 'wballot' ? 'next' : 'force' });
+    }
+    assert.equal(s.phase, 'over');
+  }
+});
+test('ワードウルフ: 見つかった人狼が抜けたら市民の勝ち', () => {
+  let s, w; do { [s, w] = toGuess(); } while (w.host); act(s, w.id, { do: 'leave' }); assert.deepEqual(s.outcome, { side: 'citizen', reason: 'caught' });
+});
+test('ワードウルフ: 勝利数はゲーム別で、入り直しても残る。同じペアは続けて出ない', () => {
+  const s = word(4, { words: 'あ、い\nう、え', comeback: false }); const w1 = [s.word.citizen, s.word.wolf].sort().join('');
+  talkAll(s); elect(s, wolves(s)[0]); go(s, 'p1', { do: 'next' }); const winner = s.players.find(p => p.role === 'citizen' && !p.host), { token } = winner;
+  go(s, 'p1', { do: 'lobby' }); act(s, winner.id, { do: 'leave' }); const back = addPlayer(s, token, 'P');
+  const wins = () => viewFor(s, 'p1').players.find(p => p.id === back.id).wins; assert.equal(wins(), 1);
+  act(s, 'p1', { do: 'settings', patch: { game: 'odai' } }); assert.equal(wins(), 0); act(s, 'p1', { do: 'settings', patch: { game: 'word' } });
+  act(s, 'p1', { do: 'start' }); assert.notEqual([s.word.citizen, s.word.wolf].sort().join(''), w1);
+});
+test('ワードウルフ: 用意したペアに重複や書き間違いがない', () => {
+  const keys = PAIRS.map(p => { assert.equal(p.length, 2); assert.ok(p[0] && p[1] && p[0] !== p[1]); return [...p].sort().join('/'); });
+  assert.equal(new Set(keys).size, keys.length);
+});

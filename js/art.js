@@ -11,12 +11,16 @@ const person = (x, y, color, text, wolf) => `
   <g transform="rotate(${wolf ? 5 : -3} 0 112)">
     <rect x="-56" y="84" width="118" height="58" rx="5" fill="#23201a" opacity=".22"/>
     <rect x="-60" y="80" width="118" height="58" rx="5" fill="#fff" stroke="#23201a" stroke-width="4"/>
-    <text y="116" text-anchor="middle" font-size="17" font-weight="800" fill="${wolf ? '#d3301f' : '#23201a'}">${text}</text>
+    <text y="116" text-anchor="middle" font-size="${text.length > 5 ? 14 : 17}" font-weight="800" fill="${wolf ? '#d3301f' : '#23201a'}">${text}</text>
   </g>
   <circle cx="-58" cy="112" r="10" fill="${wolf ? '#23201a' : '#ffe9d2'}" stroke="#23201a" stroke-width="3"/><circle cx="58" cy="112" r="10" fill="${wolf ? '#23201a' : '#ffe9d2'}" stroke="#23201a" stroke-width="3"/>
 </g>`;
-export const cover = `<svg class="cover" viewBox="0 0 560 300" role="img" aria-label="「東京といえば」に、3人は東京タワー、1人だけ耳のある人がディズニーと答えている絵">
+const scene = (bubble, texts, label) => `<svg class="cover" viewBox="0 0 560 300" role="img" aria-label="${label}">
 <circle cx="280" cy="190" r="190" fill="#ffe680"/>
-<g><path d="M150 14h260a10 10 0 0 1 10 10v38a10 10 0 0 1-10 10H294l-14 15-14-15H150a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="#23201a"/><text x="280" y="52" text-anchor="middle" font-size="25" font-weight="800" fill="#ffd52e">東京といえば？</text></g>
-${person(72, 140, '#1f5fd6', '東京タワー')}${person(210, 128, '#12897b', '東京タワー')}${person(350, 128, '#8a8375', 'ディズニー', true)}${person(488, 140, '#e8743b', '東京タワー')}
+<g><path d="M150 14h260a10 10 0 0 1 10 10v38a10 10 0 0 1-10 10H294l-14 15-14-15H150a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="#23201a"/><text x="280" y="52" text-anchor="middle" font-size="25" font-weight="800" fill="#ffd52e">${bubble}</text></g>
+${person(72, 140, '#1f5fd6', texts[0])}${person(210, 128, '#12897b', texts[1])}${person(350, 128, '#8a8375', texts[2], true)}${person(488, 140, '#e8743b', texts[3])}
 <path d="M0 280h560v20H0z" fill="#e0a800"/></svg>`;
+export const covers = {
+  odai: scene('東京といえば？', ['東京タワー', '東京タワー', 'ディズニー', '東京タワー'], '「東京といえば」に、3人は東京タワー、1人だけ耳のある人がディズニーと答えている絵'),
+  word: scene('はさまれてるよね', ['ハンバーガー', 'ハンバーガー', 'サンドイッチ', 'ハンバーガー'], '3人はハンバーガー、1人だけ耳のある人がサンドイッチの札を持ち、「はさまれてるよね」と話している絵'),
+};
