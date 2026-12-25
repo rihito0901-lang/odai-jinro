@@ -1,7 +1,7 @@
 import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=12';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
 import { HINT_MAX, WORD_MAX, saysWord } from './word.js?v=1';
-import { covers } from './art.js?v=2';
+import { covers } from './art.js?v=3';
 import { svg, pad, COLORS, NAMES } from './draw.js?v=3';
 
 const $ = id => document.getElementById(id), app = $('app'), bar = $('bar');
