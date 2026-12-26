@@ -1,4 +1,4 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=12';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=13';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
 import { HINT_MAX, WORD_MAX, saysWord } from './word.js?v=1';
 import { covers } from './art.js?v=3';
@@ -136,12 +136,30 @@ function home() {
   const n = $('name'); if (n && !n.dataset.ready) { n.dataset.ready = 1; n.value = local.get('name') || ''; }
 }
 
+// お題が言葉の途中で改行されないように、文節の切れ目だけに<wbr>を入れる(iPhoneはCSSのauto-phraseに未対応)
+const words = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('ja', { granularity: 'word' }) : null;
+function phrases(text) {
+  if (!words) return e(text);
+  let out = '', before = '', prev = '', quoted = false;
+  for (const { segment: w } of words.segment(text)) {
+    const cut = !quoted && prev && !/^[ー」、。？！]/.test(w) && (
+      /、$/.test(prev) || (/」$/.test(prev) && /^(の$|[^ぁ-ん])/.test(w)) // 「〇〇時計」|の〇〇に
+      || (/[ぁ-ん]$/.test(prev) && prev !== 'お' && /^(?!焼き)[^ぁ-ん〇方]/.test(w)) // 有名な|食べ物
+      || (/^[をにでがは]$/.test(prev) && before !== 'お' && /^(?!っ)[ぁ-ん]{2}/.test(w)) || w === 'お'); // 坂道で|ころがって
+    out += (cut ? '<wbr>' : '') + e(w);
+    if (w.includes('「')) quoted = true;
+    if (w.includes('」')) quoted = false;
+    before = prev; prev = w;
+  }
+  return out.replace(/(といえば？)$/, '<wbr>$1');
+}
+
 function topBar() {
   const v = view, s = v.settings; let h = '';
   if (isWord()) {
     if (v.phase !== 'lobby') h = `<b>ワードウルフ</b><div class="meta">${v.phase === 'talk' ? `${s.rounds}周中${v.word.round}周目` : ''}</div>${v.word.mine && ['talk', 'wvote', 'wballot'].includes(v.phase) ? `<button data-act="peek" aria-expanded="${peek}">自分の言葉</button>` : '<span></span>'}`;
   } else if (v.phase !== 'lobby') {
-    h += `<div class="stamps" role="img" aria-label="${s.goal}クリア中${v.clears}クリア">${Array.from({ length: s.goal }, (_, i) => `<i class="${i < v.clears ? 'on' : ''}"></i>`).join('')}</div>`;
+    h += `<div class="score" role="img" aria-label="目標${s.goal}回のうち${v.clears}回一致">一致 <b>${v.clears}/${s.goal}</b></div>`;
     h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : v.untilVote === null ? '半数で吊り' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
     h += v.me.role && !coop() && !['roles', 'over'].includes(v.phase) ? '<button data-act="peek">役職</button>' : '<span></span>';
   }
@@ -213,7 +231,7 @@ function answer() {
   setScene('home');
   paint([
     removedPart(), peekPart(),
-    ['topic', `<p class="topic">${e(v.topic)}</p>`],
+    ['topic', `<p class="topic">${phrases(v.topic)}</p>`],
     ['mine-' + v.qId, !m.alive ? watching() : m.answer !== null
       ? `<div class="board">${face(m.answer, 'あなたの答え', 'mine')}</div>`
       : `<div class="seg"><button data-act="mode" data-v="text" aria-pressed="${mode === 'text'}">文字で答える</button><button data-act="mode" data-v="draw" aria-pressed="${mode === 'draw'}">絵で答える</button></div>
@@ -246,7 +264,7 @@ function judge() {
   const last = v.clears >= v.settings.goal, toVote = v.untilVote === 0;
   paint([
     removedPart(), peekPart(),
-    ['topic', `<p class="topic">${e(v.topic)}</p>`],
+    ['topic', `<p class="topic">${phrases(v.topic)}</p>`],
     ['flips', flips()],
     ['verdict', !done
       ? v.me.host ? '<h2>全員同じ答えですか？</h2><div class="verdict"><button class="yes" data-act="judge" data-v="1">一致</button><button data-act="judge" data-v="">ちがう</button></div>' : '<p class="wait">GMが判定しています</p>'
@@ -403,7 +421,7 @@ function wordJudge() {
   paint([
     removedPart(),
     wolfHead(w.guess.text ? `「${e(w.guess.text)}」` : '声で答えました', `${me ? 'あなた' : `${e(nameOf(w.caught))}さん`}の答えです。`),
-    ['judge', j.can ? `<p class="topic">市民の言葉：${e(w.mine)}</p>` + (j.mine === null
+    ['judge', j.can ? `<p class="topic">市民の言葉：<wbr>${phrases(w.mine)}</p>` + (j.mine === null
       ? '<h2 class="wait">同じ言葉だと認めますか？</h2><div class="verdict"><button class="yes" data-act="verdict" data-v="1">正解</button><button data-act="verdict" data-v="">ちがう</button></div><p class="note wait">ひらがなとカタカナや、「スマホ」と「スマートフォン」のような違いは、市民で決めてください。</p>'
       : `<p class="wait">「${j.mine ? '正解' : 'ちがう'}」を選びました</p>`) : '<p class="wait">市民が正解かどうかを決めています</p>'],
     ['count', `<p class="wait">正解 ${j.yes}人　ちがう ${j.no}人　（市民${j.total}人）</p><p class="wait note">市民の半分より多くが「正解」にしたら逆転です</p>${force('待たずに決める（多い方にする）')}`],

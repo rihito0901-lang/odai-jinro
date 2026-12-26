@@ -1,5 +1,5 @@
 // ゲームの進行とルール。画面や通信は知らない純粋な処理だけを置く。
-import { TOPICS } from './topics.js?v=11';
+import { TOPICS } from './topics.js?v=12';
 import { cleanDrawing } from './draw.js?v=3';
 import { clean, shuffle, alive, byId, win, winsOf } from './core.js?v=1';
 import { startWord, actWord, leftWord, viewWord, myPairs } from './word.js?v=1';
