@@ -5,9 +5,10 @@ import { clean, shuffle, alive, byId, win } from './core.js?v=1';
 
 export const HINT_MAX = 40, WORD_MAX = 20;
 
-/** 自作のペア。1行に2つ。「、」や「/」で区切る。区切りがなければ空白で分ける */
+/** 自作のペア。1行に2つ。「、」や「/」で区切る。区切りがなければ空白で分ける。「人狼はお題なし」なら1行に1つでもよい */
 export const myPairs = s => s.settings.words.split('\n').map(l => {
   const w = l.split(/[、,，/／]/.test(l) ? /[、,，/／]/ : /\s+/).map(x => clean(x, WORD_MAX)).filter(Boolean);
+  if (s.settings.blank && w.length === 1) return w;
   return w.length === 2 && same(w[0]) !== same(w[1]) ? w : null;
 }).filter(Boolean);
 
@@ -31,10 +32,17 @@ function drawPair(s, rnd) {
 export function startWord(s, rnd) {
   const wolves = new Set(shuffle(s.players.map(p => p.id), rnd).slice(0, s.settings.wolves));
   for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
-  const [citizen, wolf] = drawPair(s, rnd);
-  s.word = { citizen, wolf, order: shuffle(s.players.map(p => p.id), rnd), round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
+  const blank = s.settings.blank, [citizen, near] = drawPair(s, rnd), wolf = blank ? null : near;
+  s.word = { blank, citizen, wolf, order: shuffle(s.players.map(p => p.id), rnd), round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
+  citizenFirst(s);
   Object.assign(s, { outcome: null, removed: null, votes: {}, ballot: null });
   go(s, 'word');
+}
+
+/** お題を知らない人狼が最初に話すことのないように、先頭の人狼を、いちばん前の市民と入れ替える */
+function citizenFirst(s) {
+  const o = s.word.order, i = o.findIndex(id => byId(s, id).role === 'citizen');
+  if (s.word.blank && i > 0) [o[0], o[i]] = [o[i], o[0]];
 }
 
 function nextSpeaker(s, text) {
@@ -143,15 +151,16 @@ export function leftWord(s, p) {
   if (s.phase === 'wballot' && w.ballot.kind !== 'tie') return; // もう結果は出ている
   if (alive(s).length < 3 || !wolvesOf(s).length || wolvesOf(s).length >= citizensOf(s).length) return win(s, 'none', 'left');
   w.order.splice(i, 1);
+  if (!w.hints.length) citizenFirst(s);
   if (s.phase === 'talk') { if (i < w.idx) w.idx--; else if (i === w.idx) wrap(s); }
   else settle(s);
 }
 
-/** その人に見せてよい情報だけを取り出す。自分が人狼かどうかは、本人にもまだ知らせない */
+/** その人に見せてよい情報だけを取り出す。自分が人狼かどうかは、本人にもまだ知らせない(「人狼はお題なし」なら、お題がない人は自分で分かる) */
 export function viewWord(s, me) {
   const w = s.word, over = s.phase === 'over', late = ['guess', 'wjudge'].includes(s.phase), v = Object.values(w.verdicts);
   return {
-    mine: me.role ? w[me.role] : null,
+    mine: me.role ? w[me.role] : null, blank: !!w.blank, none: !!w.blank && me.role === 'wolf', // none: 自分はお題を知らない人狼
     order: w.order, round: w.round, turn: s.phase === 'talk' ? speaker(s) : null, hints: w.hints,
     vote: s.phase === 'wvote' ? { cands: candidates(s), runoff: !!w.cands, mine: s.votes[me.id] || null, done: Object.keys(s.votes).length, total: alive(s).length } : null,
     ballot: ['wballot', 'over'].includes(s.phase) ? w.ballot : null,
