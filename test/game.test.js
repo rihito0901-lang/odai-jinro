@@ -248,3 +248,15 @@ test('ワードウルフ: 用意したペアに重複や書き間違いがない
   const keys = PAIRS.map(p => { assert.equal(p.length, 2); assert.ok(p[0] && p[1] && p[0] !== p[1]); return [...p].sort().join('/'); });
   assert.equal(new Set(keys).size, keys.length);
 });
+test('ワードウルフ: 「お題なし」なら人狼に言葉を配らず、最初に話すのは市民', () => {
+  for (let i = 0; i < 60; i++) {
+    const s = word(5, { blank: true, wolves: 1 + i % 2, words: 'ラーメン', comeback: true }), w = wolves(s)[0], c = citizens(s)[0];
+    assert.equal(s.word.citizen, 'ラーメン'); assert.equal(s.players.find(p => p.id === s.word.order[0]).role, 'citizen');
+    const v = viewFor(s, w.id); assert.equal(v.word.none, true); assert.equal(v.word.mine, null);
+    if (!w.host) assert.ok(!JSON.stringify(v).includes('ラーメン'));
+    assert.equal(viewFor(s, c.id).word.none, false); assert.equal(viewFor(s, c.id).word.mine, 'ラーメン');
+    const first = s.players.find(p => p.id === s.word.order[0]);
+    if (!first.host && i % 2 === 0) { act(s, first.id, { do: 'leave' }); assert.equal(s.players.find(p => p.id === s.word.order[0]).role, 'citizen'); }
+    talkAll(s); elect(s, w); go(s, 'p1', { do: 'next' }); go(s, w.id, { do: 'guess', text: 'ラーメン' }); assert.deepEqual(s.outcome, { side: 'wolf', reason: 'exact' });
+  }
+});

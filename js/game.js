@@ -2,7 +2,7 @@
 import { TOPICS } from './topics.js?v=12';
 import { cleanDrawing } from './draw.js?v=3';
 import { clean, shuffle, alive, byId, win, winsOf } from './core.js?v=1';
-import { startWord, actWord, leftWord, viewWord, myPairs } from './word.js?v=1';
+import { startWord, actWord, leftWord, viewWord, myPairs } from './word.js?v=2';
 
 export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10], rounds: [1, 10] };
 export const MIN_PLAYERS = 3, MIN_COOP = 2, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
@@ -22,6 +22,7 @@ export const defaultSettings = () => ({
   talk: 'text',       // 'text': 文字で話す / 'voice': 通話で話す
   rounds: 3,          // 投票までに何周話すか
   comeback: true,     // 見つかった人狼が、市民の言葉を当てたら逆転勝ち
+  blank: false,       // true: 人狼には近い言葉を配らず、お題なしと伝える
   words: '',          // 自作のペア(1行に2つ)
   onlyMyWords: false, // 自作のペアだけを使う
 });
@@ -160,7 +161,7 @@ const inRange = (v, [a, b]) => Number.isInteger(v) && v >= a && v <= b;
 function setSettings(s, patch) {
   if (!patch || typeof patch !== 'object') return;
   for (const k of ['wolves', 'goal', 'every', 'rounds']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
-  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'onlyMyWords']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'blank', 'onlyMyWords']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
   if (['off', 'force', 'skip'].includes(patch.periodic)) s.settings.periodic = patch.periodic;
   if (['odai', 'word'].includes(patch.game)) s.settings.game = patch.game;
   if (['text', 'voice'].includes(patch.talk)) s.settings.talk = patch.talk;

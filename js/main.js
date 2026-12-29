@@ -1,6 +1,6 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=13';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=14';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
-import { HINT_MAX, WORD_MAX, saysWord } from './word.js?v=1';
+import { HINT_MAX, WORD_MAX, saysWord } from './word.js?v=2';
 import { covers } from './art.js?v=3';
 import { svg, pad, COLORS, NAMES } from './draw.js?v=3';
 
@@ -108,6 +108,7 @@ const roleName = r => r === 'wolf' ? '人狼' : '市民';
 const WORD_RULES = `
       <li>3人から${MAX_PLAYERS}人で遊びます。部屋を作った人がGM（進行役）で、GMもいっしょに遊びます。</li>
       <li>全員に言葉が1つ配られます。人狼だけ、みんなとちょっと違う言葉です。自分が人狼かどうかは、だれにも知らされません。</li>
+      <li>部屋の設定で「お題なし」にすると、人狼には言葉が配られません。人狼は、みんなの話を聞いて知っているふりをします。最初に話すのは必ず市民です。</li>
       <li>ランダムに決まった順番で、自分の言葉について一言ずつ話します。文字か通話かは、部屋の設定で選べます。</li>
       <li>決まった周数（最初は3周）を話したら、人狼だと思う人に投票します。同じ票数なら、その人たちだけで決選投票をします。</li>
       <li>人狼に票が集まれば市民の勝ち。市民に集まるか、決選投票でも票が割れたら人狼の勝ちです。</li>
@@ -157,7 +158,7 @@ function phrases(text) {
 function topBar() {
   const v = view, s = v.settings; let h = '';
   if (isWord()) {
-    if (v.phase !== 'lobby') h = `<b>ワードウルフ</b><div class="meta">${v.phase === 'talk' ? `${s.rounds}周中${v.word.round}周目` : ''}</div>${v.word.mine && ['talk', 'wvote', 'wballot'].includes(v.phase) ? `<button data-act="peek" aria-expanded="${peek}">自分の言葉</button>` : '<span></span>'}`;
+    if (v.phase !== 'lobby') h = `<b>ワードウルフ</b><div class="meta">${v.phase === 'talk' ? `${s.rounds}周中${v.word.round}周目` : ''}</div>${(v.word.mine || v.word.none) && ['talk', 'wvote', 'wballot'].includes(v.phase) ? `<button data-act="peek" aria-expanded="${peek}">自分の言葉</button>` : '<span></span>'}`;
   } else if (v.phase !== 'lobby') {
     h += `<div class="score" role="img" aria-label="目標${s.goal}回のうち${v.clears}回一致">一致 <b>${v.clears}/${s.goal}</b></div>`;
     h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : v.untilVote === null ? '半数で吊り' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
@@ -192,13 +193,14 @@ function lobby() {
     isWord() ? ['set', `<h2>部屋の設定</h2><p>話しかた</p>${gm ? `<div class="seg">${choice('talk', 'text', '文字で話す')}${choice('talk', 'voice', '通話で話す')}</div>` : `<b>${s.talk === 'text' ? '文字' : '通話'}で話す</b>`}
         <p class="note">${s.talk === 'text' ? '自分の番に、一言を書いて送ります。' : 'LINE通話などをつないで声で話します。このページでは、だれの番かを案内します。'}</p>
         <div class="set">${step('rounds', '投票までに何周話すか', '周', LIMITS.rounds[1])}${wolvesStep}</div>
-        <p>見つかった人狼の逆転チャンス</p>${gm ? seg('comeback', 'あり', 'なし') : `<b>${s.comeback ? 'あり' : 'なし'}</b>`}${s.wolves > 1 ? '<p class="note">人狼が複数でも投票は1回です。1人見つけたら市民の勝ちです。</p>' : ''}`]
+        <p>人狼の言葉</p>${gm ? `<div class="seg"><button data-act="flag" data-k="blank" data-v="" aria-pressed="${!s.blank}">ちょっと違う言葉</button><button data-act="flag" data-k="blank" data-v="1" aria-pressed="${s.blank}">お題なし</button></div>` : `<b>${s.blank ? 'お題なし' : 'ちょっと違う言葉'}</b>`}
+        ${s.blank ? '<p class="note">人狼は言葉を知らされず、みんなの話を聞いて合わせます。最初に話すのは必ず市民です。</p>' : ''}<p>見つかった人狼の逆転チャンス</p>${gm ? seg('comeback', 'あり', 'なし') : `<b>${s.comeback ? 'あり' : 'なし'}</b>`}${s.wolves > 1 ? '<p class="note">人狼が複数でも投票は1回です。1人見つけたら市民の勝ちです。</p>' : ''}`]
     : ['set', `<h2>部屋の設定</h2>${gm ? seg('wolfMode', '人狼あり（3人から）', '人狼なし（2人から）') : ''}`
       + (coop() ? `<p>${gm ? '' : '人狼なしで遊びます。'}人狼も投票もなしで、全員で答えをそろえてクリアをめざします。</p><div class="set">${step('goal', '目標のクリア数', '回', LIMITS.goal[1])}</div>`
       : `<div class="set">${wolvesStep}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}</div><p>半数が「吊りたい」を選んだら投票</p>${gm ? seg('voteCall', 'あり', 'なし') : `<b>${s.voteCall ? 'あり' : 'なし'}</b>`}
         <p>決まった問題数ごとの投票</p>${gm ? `<div class="seg three">${Object.entries(PERIODIC).map(([k, t]) => `<button data-act="periodic" data-v="${k}" aria-pressed="${s.periodic === k}">${t}</button>`).join('')}</div>` : `<b>${PERIODIC[s.periodic]}</b>`}${s.periodic === 'off' ? '' : `<div class="set">${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div><p class="note">${s.periodic === 'force' ? `${s.every}問ごとに、全員が必ずだれかに投票します。` : `${s.every}問ごとに投票します。半数がスキップしたら投票なしです。`}</p>`}`)
       + (!coop() && s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
-    gm && isWord() && ['words', `<details><summary>言葉のペアを自分で足す</summary><textarea id="words" aria-label="自作の言葉のペア" placeholder="1行に2つ書きます&#10;例：ハンバーガー、サンドイッチ"></textarea><p class="note">書いた人は両方の言葉を知っているので、少し有利になります。</p></details>`],
+    gm && isWord() && ['words', `<details><summary>言葉のペアを自分で足す</summary><textarea id="words" aria-label="自作の言葉のペア" placeholder="1行に2つ書きます&#10;例：ハンバーガー、サンドイッチ"></textarea><p class="note">「人狼はお題なし」のときは、1行に1つでも使えます。書いた人は言葉を知っているので、少し有利になります。</p></details>`],
     gm && isWord() && ['onlywords', v.myPairCount ? `<p>自作のペア：${v.myPairCount}組</p>${seg('onlyMyWords', '自作だけ使う', '用意された言葉も使う')}` : ''],
     gm && !isWord() && ['topics', `<details><summary>お題を自分で足す</summary><textarea id="topics" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：うちのクラスといえば？"></textarea></details>`],
     gm && !isWord() && ['only', v.myTopicCount ? `<p>自作のお題：${v.myTopicCount}個</p>${seg('onlyMine', '自作だけ使う', '用意されたお題も使う')}` : ''],
@@ -332,8 +334,9 @@ function over() {
 
 // ---- ワードウルフの画面 ----
 const you = id => `${e(nameOf(id))}${id === view.me.id ? '（あなた）' : ''}`;
-const wordCard = () => `<div class="role word"><p>あなたの言葉</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong></div>`;
-const wordPeek = () => ['peek', peek && view.word.mine ? wordCard() + '<button data-act="peek">言葉をかくす</button>' : ''];
+const wordCard = () => view.word.none ? `<div class="role word"><p>あなたは人狼</p><strong>お題なし</strong><p>みんなの話を聞いて、知っているふりをしよう。</p></div>`
+  : `<div class="role word"><p>あなたの言葉</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong></div>`;
+const wordPeek = () => ['peek', peek && (view.word.mine || view.word.none) ? wordCard() + '<button data-act="peek">言葉をかくす</button>' : ''];
 const saidBy = id => view.word.hints.filter(h => h.id === id && h.text).map(h => `<li>${e(h.text)}</li>`).join('');
 /** 新しい周から順に、だれが何と言ったか */
 function hintLog() {
@@ -348,7 +351,7 @@ function wordShow() {
   paint([
     removedPart(),
     ['role', !m.alive ? watching() : peek ? wordCard() : '<button class="role" data-act="peek"><strong>あなたの言葉</strong><p>まわりに見られないように、押して確認してください</p></button>'],
-    ['tip', m.alive ? '<p>人狼だけ、みんなとちょっと違う言葉です。自分が人狼かどうかは、みんなの話から考えよう。</p>' : ''],
+    ['tip', m.alive ? `<p>${view.word.blank ? '人狼だけ、お題を知りません。市民は、人狼にお題がばれないように話そう。' : '人狼だけ、みんなとちょっと違う言葉です。自分が人狼かどうかは、みんなの話から考えよう。'}</p>` : ''],
     ['ok', m.alive ? m.ready ? '<p class="wait">ほかの人の確認を待っています</p>' : `<button class="main" data-act="ready" ${peek ? '' : 'disabled'}>覚えた</button>` : ''],
     ['wait', waiting() + force('待たずに始める') + gmOnly('<button class="text" data-act="topic" data-confirm="もう一度押すと、全員に配り直します">言葉を配り直す</button>')],
   ]);
@@ -408,7 +411,7 @@ function guess() {
   paint([
     removedPart(),
     wolfHead('逆転チャンス', me ? '市民の言葉を当てたら、逆転勝ちです。' : `${e(nameOf(v.word.caught))}さんが市民の言葉を当てたら、人狼の逆転勝ちです。`),
-    ['guess-' + v.qId, me ? `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p><form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="市民の言葉" placeholder="市民の言葉は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
+    ['guess-' + v.qId, me ? `${v.word.none ? '' : `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p>`}<form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="市民の言葉" placeholder="市民の言葉は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
       : `<p class="wait">${e(nameOf(v.word.caught))}さんが考えています</p>`],
     ['log', hintLog()],
     ['gm', me ? '' : force('待たずに終わる（人狼は不正解）')],
@@ -436,7 +439,7 @@ function wordOver() {
     wrong: `${w.ballot?.out ? `${e(nameOf(w.ballot.out))}さんは市民でした。` : ''}人狼は見つかりませんでした`, split: '票が割れて、人狼を決められませんでした', left: '人が抜けて続けられなくなりました。勝ち負けはなしです' }[o.reason];
   paint([
     ['head', `${o.side === 'none' ? '' : `<div style="width:110px">${FACE[o.side]}</div>`}<p class="big">${o.side === 'none' ? 'ここで終わりです' : `${roleName(o.side)}の${v.word.guess && o.side === 'wolf' ? '逆転' : ''}勝ち！`}</p><p>${why}</p>`, 'center'],
-    ['words', `<dl class="answer"><div><dt>市民の言葉</dt><dd>${e(w.citizen)}</dd></div><div class="wolf"><dt>人狼の言葉</dt><dd>${e(w.wolf)}</dd></div></dl>`],
+    ['words', `<dl class="answer"><div><dt>市民の言葉</dt><dd>${e(w.citizen)}</dd></div><div class="wolf"><dt>人狼の言葉</dt><dd>${w.blank ? 'お題なし' : e(w.wolf)}</dd></div></dl>`],
     ['roles', `<h2>みんなの役職と勝利数</h2><ul class="reveal wins3">${v.players.filter(p => p.role).map(p => `<li><span>${e(p.name)}${p.out ? '<small>（途中で退出）</small>' : ''}</span><b>${p.wins}勝</b><span class="tag ${p.role}">${roleName(p.role)}</span></li>`).join('')}</ul>`],
     ['log', hintLog()],
     ...overButtons(),
