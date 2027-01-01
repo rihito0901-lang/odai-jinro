@@ -1,6 +1,6 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=15';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=16';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
-import { HINT_MAX, WORD_MAX, saysWord, roundsOf } from './word.js?v=3';
+import { HINT_MAX, WORD_MAX, saysWord, roundsOf } from './word.js?v=4';
 import { covers } from './art.js?v=4';
 import { svg, pad, COLORS, NAMES, INKS, LINE_NUMBERS, LINE_SECONDS } from './draw.js?v=4';
 
@@ -120,7 +120,7 @@ const WORD_RULES = `
 
 const DRAW_RULES = `
       <li>3人から${MAX_PLAYERS}人で遊びます。部屋を作った人がGM（進行役）で、GMもいっしょに遊びます。</li>
-      <li>全員に同じお題が配られます。人狼だけはお題を知らず、ジャンル（「動物」など）だけが見えます。ジャンルは、設定で見せないこともできます。</li>
+      <li>全員に同じお題が配られます。人狼だけはお題を知らず、「お題なし」と伝えられます。</li>
       <li>ランダムに決まった順番で、1枚の絵に線を描き足していきます。1回に描けるのは一筆だけ。描き始めてから${LINE_SECONDS}秒たつと、自動で次の人に進みます。最初に描くのは必ず市民です。</li>
       <li>線の色は人ごとに違います。文字や数字は書かないでください。</li>
       <li>市民は、知っていることが仲間に伝わり、人狼にはお題がばれないように描きます。人狼は、みんなの線を見て知っているふりをします。</li>
@@ -210,7 +210,6 @@ function lobby() {
       + (v.players.some(p => p.wins) ? `<p class="note">${GAMES[s.game]}で勝った数です。部屋を閉じると消えます。</p>` : '')],
     ['game', `<h2>遊ぶゲーム</h2>${gm ? `<div class="seg three">${Object.entries(GAMES).map(([k, t]) => choice('game', k, t)).join('')}</div>` : `<b>${GAMES[s.game]}</b>`}`],
     isDraw() ? ['set', `<h2>部屋の設定</h2><div class="set">${step('laps', '投票までに何周描くか', '周', LIMITS.laps[1])}${wolvesStep}</div>
-        <p>お題のジャンル（「動物」など）</p>${gm ? seg('genre', '人狼にも見せる', '見せない') : `<b>${s.genre ? '人狼にも見せる' : '見せない'}</b>`}
         <p>見つかった人狼の逆転チャンス</p>${gm ? seg('comeback', 'あり', 'なし') : `<b>${s.comeback ? 'あり' : 'なし'}</b>`}${s.wolves > 1 ? '<p class="note">人狼が複数でも投票は1回です。1人見つけたら市民の勝ちです。</p>' : ''}`]
     : isWord() ? ['set', `<h2>部屋の設定</h2><p>話しかた</p>${gm ? `<div class="seg">${choice('talk', 'text', '文字で話す')}${choice('talk', 'voice', '通話で話す')}</div>` : `<b>${s.talk === 'text' ? '文字' : '通話'}で話す</b>`}
         <p class="note">${s.talk === 'text' ? '自分の番に、一言を書いて送ります。' : 'LINE通話などをつないで声で話します。このページでは、だれの番かを案内します。'}</p>
@@ -222,7 +221,7 @@ function lobby() {
       : `<div class="set">${wolvesStep}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}</div><p>半数が「吊りたい」を選んだら投票</p>${gm ? seg('voteCall', 'あり', 'なし') : `<b>${s.voteCall ? 'あり' : 'なし'}</b>`}
         <p>決まった問題数ごとの投票</p>${gm ? `<div class="seg three">${Object.entries(PERIODIC).map(([k, t]) => `<button data-act="periodic" data-v="${k}" aria-pressed="${s.periodic === k}">${t}</button>`).join('')}</div>` : `<b>${PERIODIC[s.periodic]}</b>`}${s.periodic === 'off' ? '' : `<div class="set">${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div><p class="note">${s.periodic === 'force' ? `${s.every}問ごとに、全員が必ずだれかに投票します。` : `${s.every}問ごとに投票します。半数がスキップしたら投票なしです。`}</p>`}`)
       + (!coop() && s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
-    gm && isDraw() && ['sketches', `<details><summary>お題を自分で足す</summary><textarea id="sketches" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：ネコ&#10;例：ネコ、動物"></textarea><p class="note">「、」のあとにジャンルも書けます。書いた人はお題を知っているので、少し有利になります。</p></details>`],
+    gm && isDraw() && ['sketches', `<details><summary>お題を自分で足す</summary><textarea id="sketches" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：ネコ"></textarea><p class="note">書いた人はお題を知っているので、少し有利になります。</p></details>`],
     gm && isDraw() && ['onlysketches', v.mySketchCount ? `<p>自作のお題：${v.mySketchCount}個</p>${seg('onlyMySketches', '自作だけ使う', '用意されたお題も使う')}` : ''],
     gm && s.game === 'word' && ['words', `<details><summary>言葉のペアを自分で足す</summary><textarea id="words" aria-label="自作の言葉のペア" placeholder="1行に2つ書きます&#10;例：ハンバーガー、サンドイッチ"></textarea><p class="note">「人狼はお題なし」のときは、1行に1つでも使えます。書いた人は言葉を知っているので、少し有利になります。</p></details>`],
     gm && s.game === 'word' && ['onlywords', v.myPairCount ? `<p>自作のペア：${v.myPairCount}組</p>${seg('onlyMyWords', '自作だけ使う', '用意された言葉も使う')}` : ''],
@@ -358,9 +357,8 @@ function over() {
 
 // ---- ワードウルフとお絵描き人狼の画面 ----
 const you = id => `${e(nameOf(id))}${id === view.me.id ? '（あなた）' : ''}`;
-const genreLine = () => view.word.genre ? `<p>ジャンル：${e(view.word.genre)}</p>` : '';
-const wordCard = () => view.word.none ? `<div class="role word"><p>あなたは人狼</p><strong>お題なし</strong>${genreLine()}<p>${isDraw() ? 'みんなの線を見て' : 'みんなの話を聞いて'}、知っているふりをしよう。</p></div>`
-  : `<div class="role word"><p>あなたの${wordName()}</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong>${genreLine()}</div>`;
+const wordCard = () => view.word.none ? `<div class="role word"><p>あなたは人狼</p><strong>お題なし</strong><p>${isDraw() ? 'みんなの線を見て' : 'みんなの話を聞いて'}、知っているふりをしよう。</p></div>`
+  : `<div class="role word"><p>あなたの${wordName()}</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong></div>`;
 const wordPeek = () => ['peek', peek && (view.word.mine || view.word.none) ? wordCard() + `<button data-act="peek">${wordName()}をかくす</button>` : ''];
 const saidBy = id => view.word.hints.filter(h => h.id === id && h.text).map(h => `<li>${e(h.text)}</li>`).join('');
 const inkOf = id => view.word.inks[id] ?? 0, swatch = id => `<i class="sw" style="--c:${INKS[inkOf(id)]}"></i>`;
@@ -485,7 +483,7 @@ function guess() {
   paint([
     removedPart(),
     wolfHead('逆転チャンス', me ? `${it}を当てたら、逆転勝ちです。` : `${e(nameOf(v.word.caught))}さんが${it}を当てたら、人狼の逆転勝ちです。`),
-    ['guess-' + v.qId, me ? `${v.word.none ? v.word.genre ? `<p class="wait">ジャンルは「${e(v.word.genre)}」です</p>` : '' : `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p>`}<form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="${it}" placeholder="${it}は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
+    ['guess-' + v.qId, me ? `${v.word.none ? '' : `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p>`}<form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="${it}" placeholder="${it}は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
       : `<p class="wait">${e(nameOf(v.word.caught))}さんが考えています</p>`],
     ['log', hintLog()],
     ['gm', me ? '' : force('待たずに終わる（人狼は不正解）')],
