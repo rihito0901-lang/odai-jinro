@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGame, addPlayer, act, viewFor, skipNeed, startProblem } from '../js/game.js';
 import { PAIRS } from '../js/words.js';
+import { SKETCHES } from '../js/sketches.js';
 
 const setup = (n, patch = {}) => {
   const s = createGame('ABCDE', 't1', 'P');
@@ -259,4 +260,44 @@ test('ワードウルフ: 「お題なし」なら人狼に言葉を配らず、
     if (!first.host && i % 2 === 0) { act(s, first.id, { do: 'leave' }); assert.equal(s.players.find(p => p.id === s.word.order[0]).role, 'citizen'); }
     talkAll(s); elect(s, w); go(s, 'p1', { do: 'next' }); go(s, w.id, { do: 'guess', text: 'ラーメン' }); assert.deepEqual(s.outcome, { side: 'wolf', reason: 'exact' });
   }
+});
+
+// ---- お絵描き人狼 ----
+const sketch = (n, patch = {}) => word(n, { game: 'draw', sketches: 'ネコ、動物', onlyMySketches: true, ...patch });
+const stroke = (s, line = [10, 10, 50, 60]) => go(s, s.word.order[s.word.idx], { do: 'say', line });
+const sketchAll = s => { allReady(s); while (s.phase === 'talk') stroke(s); };
+
+test('お絵描き人狼: 人狼だけお題を知らず、ジャンルは設定に従う。最初は市民', () => {
+  for (let i = 0; i < 60; i++) {
+    const genre = i % 2 === 0, s = sketch(5, { genre, wolves: 1 + i % 2 }), w = wolves(s)[0], v = viewFor(s, w.id);
+    assert.equal(s.players.find(p => p.id === s.word.order[0]).role, 'citizen');
+    assert.equal(v.word.none, true); assert.equal(v.word.mine, null); assert.equal(v.word.genre, genre ? '動物' : null);
+    if (!w.host) assert.ok(!JSON.stringify(v).includes('ネコ'));
+    assert.equal(viewFor(s, citizens(s)[0].id).word.mine, 'ネコ');
+  }
+});
+test('お絵描き人狼: 自分の番に一筆だけ描け、決めた周数で投票', () => {
+  const s = sketch(3, { laps: 2 }); allReady(s);
+  const [first, second] = s.word.order; go(s, second, { do: 'say', line: [1, 1] }); assert.equal(s.word.hints.length, 0);
+  for (const bad of [undefined, [], [1], [1, 9999], [1.5, 2], ['<b>', 2], [[1, 2], [3, 4]], Array(1002).fill(1)]) go(s, first, { do: 'say', line: bad, text: 'ネコ' });
+  assert.equal(s.word.hints.length, 0); stroke(s); assert.deepEqual(viewFor(s, second).word.hints, [{ id: first, round: 1, text: null, line: [10, 10, 50, 60] }]);
+  const q = s.qId - 1; act(s, first, { q, do: 'say', line: [1, 1] }); assert.equal(s.word.hints.length, 1);
+  for (let i = 0; i < 5; i++) { assert.equal(s.phase, 'talk'); stroke(s); } assert.equal(s.phase, 'wvote');
+});
+test('お絵描き人狼: お題を当てたら逆転、声では答えられず、勝利数は別に数える', () => {
+  const s = sketch(4, { talk: 'voice' }); s.wins['t:t1'] = { odai: 2, word: 0 }; sketchAll(s); const w = wolves(s)[0]; elect(s, w); go(s, 'p1', { do: 'next' });
+  go(s, w.id, { do: 'guess', voice: true }); assert.equal(s.phase, 'guess'); go(s, w.id, { do: 'guess', text: 'ネコ' });
+  assert.deepEqual(s.outcome, { side: 'wolf', reason: 'exact' }); assert.equal(viewFor(s, 'p1').players.find(p => p.id === w.id).wins, 1);
+});
+test('お絵描き人狼: 描いている途中で人が抜けても最後まで進む', () => {
+  for (let i = 0; i < 100; i++) {
+    const s = sketch(4 + i % 3); allReady(s); for (let k = 0; k < i % 8; k++) stroke(s);
+    act(s, s.players[1 + i % (s.players.length - 1)].id, { do: 'leave' });
+    for (let k = 0; k < 40 && s.phase !== 'over'; k++) { if (s.phase === 'talk') stroke(s); else go(s, 'p1', { do: s.phase === 'wballot' ? 'next' : 'force' }); }
+    assert.equal(s.phase, 'over');
+  }
+});
+test('お絵描き人狼: 用意したお題に重複や書き間違いがない', () => {
+  for (const [w, g] of SKETCHES) assert.ok(w && g && [...w].length <= 20, w);
+  assert.equal(new Set(SKETCHES.map(x => x[0])).size, SKETCHES.length);
 });

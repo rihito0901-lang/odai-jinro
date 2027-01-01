@@ -1,7 +1,10 @@
-// ワードウルフの進行とルール。画面や通信は知らない純粋な処理だけを置く。
-// 場面: word(言葉の確認) → talk(順番に話す) → wvote(投票) → wballot(開票) → guess(逆転チャンス) → wjudge(市民の判定) → over
+// ワードウルフとお絵描き人狼の進行とルール。お絵描き人狼は、話すかわりに一筆ずつ描き、人狼はいつもお題を知らない。
+// 画面や通信は知らない純粋な処理だけを置く。
+// 場面: word(言葉の確認) → talk(順番に話す・描く) → wvote(投票) → wballot(開票) → guess(逆転チャンス) → wjudge(市民の判定) → over
 import { PAIRS } from './words.js?v=1';
-import { clean, shuffle, alive, byId, win } from './core.js?v=1';
+import { SKETCHES } from './sketches.js?v=1';
+import { cleanLine } from './draw.js?v=4';
+import { clean, shuffle, alive, byId, win } from './core.js?v=2';
 
 export const HINT_MAX = 40, WORD_MAX = 20;
 
@@ -11,6 +14,14 @@ export const myPairs = s => s.settings.words.split('\n').map(l => {
   if (s.settings.blank && w.length === 1) return w;
   return w.length === 2 && same(w[0]) !== same(w[1]) ? w : null;
 }).filter(Boolean);
+
+/** お絵描き人狼の自作のお題。1行に1つ。「、」のあとにジャンルも書ける */
+export const mySketches = s => s.settings.sketches.split('\n').map(l => l.split(/[、,，/／]/).map(x => clean(x, WORD_MAX))).filter(w => w[0]).map(w => [w[0], w[1] || null]);
+
+const isDraw = s => s.settings.game === 'draw';
+const byVoice = s => !isDraw(s) && s.settings.talk === 'voice';
+/** 投票までに何周するか */
+export const roundsOf = settings => settings.game === 'draw' ? settings.laps : settings.rounds;
 
 const same = t => t.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 /** 自分の言葉をそのまま言ってしまっているか。1文字の言葉は「上手」の「手」のように紛れるので、丸ごと同じときだけ */
@@ -29,11 +40,21 @@ function drawPair(s, rnd) {
   return shuffle(pair, rnd);
 }
 
+function drawSketch(s, rnd) {
+  const mine = mySketches(s), all = s.settings.onlyMySketches ? mine : [...mine, ...SKETCHES];
+  let left = all.filter(w => !s.usedSketches.includes(w[0]));
+  if (!left.length) { s.usedSketches = []; left = all; }
+  const sketch = left[Math.floor(rnd() * left.length)];
+  s.usedSketches.push(sketch[0]);
+  return sketch;
+}
+
 export function startWord(s, rnd) {
   const wolves = new Set(shuffle(s.players.map(p => p.id), rnd).slice(0, s.settings.wolves));
   for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
-  const blank = s.settings.blank, [citizen, near] = drawPair(s, rnd), wolf = blank ? null : near;
-  s.word = { blank, citizen, wolf, order: shuffle(s.players.map(p => p.id), rnd), round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
+  const draw = isDraw(s), blank = draw || s.settings.blank, [citizen, other] = draw ? drawSketch(s, rnd) : drawPair(s, rnd), wolf = blank ? null : other;
+  const order = shuffle(s.players.map(p => p.id), rnd);
+  s.word = { blank, citizen, wolf, genre: draw && s.settings.genre ? other : null, inks: Object.fromEntries(order.map((id, i) => [id, i])), order, round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
   citizenFirst(s);
   Object.assign(s, { outcome: null, removed: null, votes: {}, ballot: null });
   go(s, 'word');
@@ -45,15 +66,15 @@ function citizenFirst(s) {
   if (s.word.blank && i > 0) [o[0], o[i]] = [o[i], o[0]];
 }
 
-function nextSpeaker(s, text) {
+function nextSpeaker(s, text, line = null) {
   const w = s.word; s.removed = null;
-  w.hints.push({ id: speaker(s), round: w.round, text });
+  w.hints.push({ id: speaker(s), round: w.round, text, line });
   w.idx++; wrap(s);
 }
 function wrap(s) {
   const w = s.word;
   if (w.idx >= w.order.length) { w.idx = 0; w.round++; }
-  if (w.round > s.settings.rounds) startVote(s, null); else go(s, 'talk');
+  if (w.round > roundsOf(s.settings)) startVote(s, null); else go(s, 'talk');
 }
 
 function startVote(s, cands) { s.word.cands = cands; s.votes = {}; go(s, 'wvote'); }
@@ -107,7 +128,8 @@ export function actWord(s, me, a, rnd) {
     case 'ready': if (s.phase === 'word') me.ready = true; break;
     case 'say': {
       if (s.phase !== 'talk' || speaker(s) !== me.id) break;
-      if (s.settings.talk === 'voice') { nextSpeaker(s, null); break; }
+      if (isDraw(s)) { const line = cleanLine(a.line); if (line) nextSpeaker(s, null, line); break; }
+      if (byVoice(s)) { nextSpeaker(s, null); break; }
       const text = clean(a.text, HINT_MAX);
       if (text && !saysWord(text, w[me.role])) nextSpeaker(s, text);
       break;
@@ -116,7 +138,7 @@ export function actWord(s, me, a, rnd) {
     case 'guess': {
       if (s.phase !== 'guess' || w.caught !== me.id) break;
       const text = clean(a.text, WORD_MAX);
-      if (!text && !(a.voice === true && s.settings.talk === 'voice')) break;
+      if (!text && !(a.voice === true && byVoice(s))) break;
       w.guess = { text: text || null }; w.verdicts = {};
       if (text && same(text) === same(w.citizen)) win(s, 'wolf', 'exact'); else go(s, 'wjudge');
       break;
@@ -161,7 +183,7 @@ export function viewWord(s, me) {
   const w = s.word, over = s.phase === 'over', late = ['guess', 'wjudge'].includes(s.phase), v = Object.values(w.verdicts);
   return {
     mine: me.role ? w[me.role] : null, blank: !!w.blank, none: !!w.blank && me.role === 'wolf', // none: 自分はお題を知らない人狼
-    order: w.order, round: w.round, turn: s.phase === 'talk' ? speaker(s) : null, hints: w.hints,
+    genre: w.genre ?? null, inks: w.inks ?? {}, order: w.order, round: w.round, turn: s.phase === 'talk' ? speaker(s) : null, hints: w.hints,
     vote: s.phase === 'wvote' ? { cands: candidates(s), runoff: !!w.cands, mine: s.votes[me.id] || null, done: Object.keys(s.votes).length, total: alive(s).length } : null,
     ballot: ['wballot', 'over'].includes(s.phase) ? w.ballot : null,
     caught: w.caught, guess: w.guess,

@@ -1,14 +1,14 @@
 // ゲームの進行とルール。画面や通信は知らない純粋な処理だけを置く。
 import { TOPICS } from './topics.js?v=12';
-import { cleanDrawing } from './draw.js?v=3';
-import { clean, shuffle, alive, byId, win, winsOf } from './core.js?v=1';
-import { startWord, actWord, leftWord, viewWord, myPairs } from './word.js?v=2';
+import { cleanDrawing } from './draw.js?v=4';
+import { clean, shuffle, alive, byId, win, winsOf } from './core.js?v=2';
+import { startWord, actWord, leftWord, viewWord, myPairs, mySketches } from './word.js?v=3';
 
-export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10], rounds: [1, 10] };
+export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10], rounds: [1, 10], laps: [1, 5] };
 export const MIN_PLAYERS = 3, MIN_COOP = 2, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
 
 export const defaultSettings = () => ({
-  game: 'odai',       // 'odai': お題人狼 / 'word': ワードウルフ
+  game: 'odai',       // 'odai': お題人狼 / 'word': ワードウルフ / 'draw': お絵描き人狼
   wolfMode: true,     // false: 人狼も投票もなしで、全員で協力してクリアをめざす
   wolves: 1,          // 人狼の人数
   goal: 3,            // 市民の勝ちに必要な一致の数
@@ -18,15 +18,22 @@ export const defaultSettings = () => ({
   catchAll: true,     // true: 人狼を全員見つけたら市民の勝ち / false: 1人見つけたら勝ち
   topics: '',         // 自作のお題(1行に1つ)
   onlyMine: false,    // 自作のお題だけを使う
-  // ここからワードウルフ用(人狼の人数は共通)
+  // ここからワードウルフ用(人狼の人数は全部のゲームで、逆転チャンスはお絵描き人狼とも共通)
   talk: 'text',       // 'text': 文字で話す / 'voice': 通話で話す
   rounds: 3,          // 投票までに何周話すか
   comeback: true,     // 見つかった人狼が、市民の言葉を当てたら逆転勝ち
   blank: false,       // true: 人狼には近い言葉を配らず、お題なしと伝える
   words: '',          // 自作のペア(1行に2つ)
   onlyMyWords: false, // 自作のペアだけを使う
+  // ここからお絵描き人狼用
+  laps: 2,            // 投票までに何周描くか
+  genre: true,        // お題のジャンルを全員(人狼にも)見せる
+  sketches: '',       // 自作のお題(1行に1つ)
+  onlyMySketches: false, // 自作のお題だけを使う
 });
 
+/** ワードウルフと、それと同じ流れで進むお絵描き人狼か */
+const isWord = s => s.settings.game !== 'odai';
 const myTopics = s => s.settings.topics.split('\n').map(t => clean(t, 40)).filter(Boolean);
 
 export const maxWolves = n => Math.max(1, Math.floor((n - 1) / 2));
@@ -36,7 +43,7 @@ export const skipNeed = n => Math.ceil(n / 2);
 export function createGame(code, hostToken, hostName) {
   const s = { code, phase: 'lobby', settings: defaultSettings(), players: [], seq: 0, deck: [],
     qNo: 0, qId: 0, topic: '', clears: 0, sinceVote: 0, matched: null, votes: {}, ballot: null, outcome: null, removed: null,
-    called: false, wants: [], back: null, skippable: false, word: null, usedPairs: [], wins: {} };
+    called: false, wants: [], back: null, skippable: false, word: null, usedPairs: [], usedSketches: [], wins: {} };
   addPlayer(s, hostToken, hostName); s.players[0].host = true;
   return s;
 }
@@ -57,10 +64,11 @@ export function setOnline(s, id, on) { const p = byId(s, id); if (p) p.online = 
 
 /** なぜ始められないか。始められるなら空文字 */
 export function startProblem(s) {
-  if (s.settings.game === 'word') {
+  if (isWord(s)) {
     const n = s.players.length;
     if (n < MIN_PLAYERS) return `あと${MIN_PLAYERS - n}人で始められます`;
     if (s.settings.wolves > maxWolves(n)) return `${n}人なら人狼は${maxWolves(n)}人までです`;
+    if (s.settings.game === 'draw') return s.settings.onlyMySketches && !mySketches(s).length ? '自作のお題を1つ以上書いてください' : '';
     return s.settings.onlyMyWords && !myPairs(s).length ? '自作の言葉のペアを1つ以上書いてください' : '';
   }
   const n = s.players.length, coop = !s.settings.wolfMode, min = coop ? MIN_COOP : MIN_PLAYERS;
@@ -72,7 +80,7 @@ export function startProblem(s) {
 }
 
 function start(s, rnd) {
-  if (s.settings.game === 'word') return startWord(s, rnd);
+  if (isWord(s)) return startWord(s, rnd);
   const order = shuffle(s.players.map(p => p.id), rnd), wolves = new Set(order.slice(0, s.settings.wolfMode ? s.settings.wolves : 0));
   for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
   Object.assign(s, { phase: 'roles', deck: [], qNo: 0, clears: 0, sinceVote: 0, votes: {}, ballot: null, outcome: null, removed: null, matched: null, called: false, wants: [], back: null });
@@ -160,12 +168,13 @@ const inRange = (v, [a, b]) => Number.isInteger(v) && v >= a && v <= b;
 
 function setSettings(s, patch) {
   if (!patch || typeof patch !== 'object') return;
-  for (const k of ['wolves', 'goal', 'every', 'rounds']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
-  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'blank', 'onlyMyWords']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  for (const k of ['wolves', 'goal', 'every', 'rounds', 'laps']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
+  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'blank', 'onlyMyWords', 'genre', 'onlyMySketches']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
   if (['off', 'force', 'skip'].includes(patch.periodic)) s.settings.periodic = patch.periodic;
-  if (['odai', 'word'].includes(patch.game)) s.settings.game = patch.game;
+  if (['odai', 'word', 'draw'].includes(patch.game)) s.settings.game = patch.game;
   if (['text', 'voice'].includes(patch.talk)) s.settings.talk = patch.talk;
   if (typeof patch.words === 'string') s.settings.words = patch.words.slice(0, 4000);
+  if (typeof patch.sketches === 'string') s.settings.sketches = patch.sketches.slice(0, 4000);
   if (typeof patch.topics === 'string') s.settings.topics = patch.topics.slice(0, 4000);
 }
 
@@ -173,7 +182,7 @@ function setSettings(s, patch) {
 export function act(s, pid, a, rnd = Math.random) {
   const me = byId(s, pid); if (!me || !a || typeof a !== 'object') return;
   const gm = me.host;
-  if (s.settings.game === 'word' && !['lobby', 'over'].includes(s.phase) && !['leave', 'kick'].includes(a.do)) return actWord(s, me, a, rnd);
+  if (isWord(s) && !['lobby', 'over'].includes(s.phase) && !['leave', 'kick'].includes(a.do)) return actWord(s, me, a, rnd);
   switch (a.do) {
     case 'ready': if (s.phase === 'roles' && me.alive) me.ready = true; break;
     case 'answer': {
@@ -226,7 +235,7 @@ function remove(s, id, rnd) {
   if (s.phase === 'over') { p.online = false; return; }
   if (!p.alive) return;
   p.alive = false; p.out = 'left'; s.removed = p.id;
-  if (s.settings.game === 'word') return leftWord(s, p);
+  if (isWord(s)) return leftWord(s, p);
   delete s.votes[id];
   for (const k in s.votes) if (s.votes[k] === id) delete s.votes[k]; // その人への票は入れ直し
   if (s.phase === 'ballot' && s.ballot.kind === 'out') return;       // 投票結果を見せてから決着を調べる
@@ -236,11 +245,11 @@ function remove(s, id, rnd) {
 /** その人に見せてよい情報だけを取り出す */
 export function viewFor(s, pid) {
   const me = byId(s, pid); if (!me) return null;
-  const word = s.settings.game === 'word', over = s.phase === 'over', shown = ['judge', 'result'].includes(s.phase), n = alive(s).length;
+  const word = isWord(s), over = s.phase === 'over', shown = ['judge', 'result'].includes(s.phase), n = alive(s).length;
   return {
     code: s.code, phase: s.phase, qNo: s.qNo, qId: s.qId, topic: s.topic, clears: s.clears, matched: s.matched, removed: s.removed,
-    settings: me.host ? s.settings : { ...s.settings, topics: '', words: '' },
-    myTopicCount: myTopics(s).length, myPairCount: myPairs(s).length, word: s.word ? viewWord(s, me) : null,
+    settings: me.host ? s.settings : { ...s.settings, topics: '', words: '', sketches: '' },
+    myTopicCount: myTopics(s).length, myPairCount: myPairs(s).length, mySketchCount: mySketches(s).length, word: s.word ? viewWord(s, me) : null,
     untilVote: s.settings.wolfMode && s.settings.periodic !== 'off' ? Math.max(0, s.settings.every - s.sinceVote) : null, // null: 決まった投票はない
     problem: s.phase === 'lobby' ? startProblem(s) : '',
     outcome: s.outcome,

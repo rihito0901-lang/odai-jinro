@@ -1,8 +1,8 @@
-import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=14';
+import { createGame, addPlayer, setOnline, act, viewFor, maxWolves, defaultSettings, LIMITS, NAME_MAX, ANSWER_MAX, MAX_PLAYERS } from './game.js?v=15';
 import { serve, join, newCode, canOnline, CODE_LENGTH } from './net.js?v=3';
-import { HINT_MAX, WORD_MAX, saysWord } from './word.js?v=2';
-import { covers } from './art.js?v=3';
-import { svg, pad, COLORS, NAMES } from './draw.js?v=3';
+import { HINT_MAX, WORD_MAX, saysWord, roundsOf } from './word.js?v=3';
+import { covers } from './art.js?v=4';
+import { svg, pad, COLORS, NAMES, INKS, LINE_NUMBERS, LINE_SECONDS } from './draw.js?v=4';
 
 const $ = id => document.getElementById(id), app = $('app'), bar = $('bar');
 const e = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -20,18 +20,20 @@ const savedHost = () => { const h = local.get('host2'); return h && Date.now() -
 // ---- 状態 ----
 let view = null, status = '', busy = '', error = '', session = null; // session: { act, leave }
 let draft = { q: 0, text: '', strokes: [] }, mode = local.get('mode') === 'draw' ? 'draw' : 'text', color = 0, redraw = null;
-let peek = false, pick = null, scene = '';
+let peek = false, pick = null, trace = null, // trace: お絵描き人狼で、線を目立たせている人
+  scene = '';
 const invited = (location.hash.slice(1).toUpperCase().match(/^[A-Z0-9]+$/) || [''])[0].slice(0, CODE_LENGTH);
-const GAMES = { odai: 'お題人狼', word: 'ワードウルフ' };
+const GAMES = { odai: 'お題人狼', word: 'ワードウルフ', draw: 'お絵描き人狼' };
+const known = k => Object.hasOwn(GAMES, k ?? '') ? k : 'odai';
 const asked = new URLSearchParams(location.search).get('g'); // 招待リンクに入れてあるゲーム
-let game = invited ? (asked === 'word' ? 'word' : 'odai') : local.get('game') === 'word' ? 'word' : 'odai';
-const inviteUrl = () => location.origin + location.pathname + (view.settings.game === 'word' ? '?g=word' : '') + '#' + view.code;
+let game = known(invited ? asked : local.get('game'));
+const inviteUrl = () => location.origin + location.pathname + (isWord() ? '?g=' + view.settings.game : '') + '#' + view.code;
 
 let toastTimer;
 function toast(t) { $('toast').textContent = t; $('toast').className = 'on'; clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').className = '', 2200); }
 
 function setView(v) {
-  if (!view || v.phase !== view.phase || v.qId !== view.qId) { pick = null; if (!(v.phase === 'talk' && view?.phase === 'talk')) peek = false; } // 話す番が回っても、開いた言葉は閉じない
+  if (!view || v.phase !== view.phase || v.qId !== view.qId) { pick = trace = null; if (!(v.phase === 'talk' && view?.phase === 'talk')) peek = false; } // 話す番が回っても、開いた言葉は閉じない
   if (draft.q !== v.qId) draft = { q: v.qId, text: '', strokes: [] };
   view = v; render();
 }
@@ -66,7 +68,7 @@ async function openRoom(state, resume) {
   publish();
 }
 function createRoom(name) { const s = createGame(newCode(), 'host-' + crypto.randomUUID(), name); s.settings.game = game; return openRoom(s, false); }
-function resumeRoom(state) { state.wants ??= []; state.usedPairs ??= []; state.wins ??= {}; if (!state.settings.periodic) state.settings.periodic = state.settings.voteCall === false ? 'skip' : 'off'; state.settings = { ...defaultSettings(), ...state.settings }; for (const p of state.players) p.online = p.host; return openRoom(state, true); }
+function resumeRoom(state) { state.wants ??= []; state.usedPairs ??= []; state.usedSketches ??= []; state.wins ??= {}; if (!state.settings.periodic) state.settings.periodic = state.settings.voteCall === false ? 'skip' : 'off'; state.settings = { ...defaultSettings(), ...state.settings }; for (const p of state.players) p.online = p.host; return openRoom(state, true); }
 
 function enterRoom(code, name) {
   busy = '部屋につないでいます'; error = ''; render();
@@ -96,7 +98,9 @@ function paint(parts) {
 }
 function setBar(html) { bar.className = html ? 'on' : ''; if (cache.bar !== html) { cache.bar = html; bar.innerHTML = html; } }
 
-const isWord = () => view.settings.game === 'word';
+const isWord = () => view.settings.game !== 'odai', isDraw = () => view.settings.game === 'draw'; // お絵描き人狼は、ワードウルフと同じ流れで進む
+const byVoice = () => view.settings.game === 'word' && view.settings.talk === 'voice';
+const wordName = () => isDraw() ? 'お題' : '言葉';
 const coop = () => !isWord() && view.settings.wolfMode === false;
 const nameOf = id => view.players.find(p => p.id === id)?.name ?? '退出した人';
 const FACE = {
@@ -114,18 +118,33 @@ const WORD_RULES = `
       <li>人狼に票が集まれば市民の勝ち。市民に集まるか、決選投票でも票が割れたら人狼の勝ちです。</li>
       <li>見つかった人狼には逆転チャンスがあります。市民の言葉を当てたら人狼の逆転勝ちです。書き方が違うときは、市民が正解かどうかを決めます。設定でなしにもできます。</li>`;
 
+const DRAW_RULES = `
+      <li>3人から${MAX_PLAYERS}人で遊びます。部屋を作った人がGM（進行役）で、GMもいっしょに遊びます。</li>
+      <li>全員に同じお題が配られます。人狼だけはお題を知らず、ジャンル（「動物」など）だけが見えます。ジャンルは、設定で見せないこともできます。</li>
+      <li>ランダムに決まった順番で、1枚の絵に線を描き足していきます。1回に描けるのは一筆だけ。描き始めてから${LINE_SECONDS}秒たつと、自動で次の人に進みます。最初に描くのは必ず市民です。</li>
+      <li>線の色は人ごとに違います。文字や数字は書かないでください。</li>
+      <li>市民は、知っていることが仲間に伝わり、人狼にはお題がばれないように描きます。人狼は、みんなの線を見て知っているふりをします。</li>
+      <li>決まった周数（最初は2周）を描いたら、人狼だと思う人に投票します。同じ票数なら、その人たちだけで決選投票をします。</li>
+      <li>人狼に票が集まれば市民の勝ち。市民に集まるか、決選投票でも票が割れたら人狼の勝ちです。</li>
+      <li>見つかった人狼には逆転チャンスがあります。お題を当てたら人狼の逆転勝ちです。設定でなしにもできます。</li>`;
+const LEADS = {
+  odai: 'みんなで同じ答えを書けたら1クリア。でも、わざとずらす人狼がまぎれています。',
+  word: '1人だけ、みんなとちょっと違う言葉を持っています。話しながら、だれなのか見つけよう。',
+  draw: '順番に一筆ずつ描いて、1枚の絵を完成させよう。でも1人だけ、お題を知りません。',
+};
+
 function home() {
   const old = savedHost();
   setBar(''); setScene('home');
   paint([
-    ['title', `${invited ? '' : `<div class="seg" role="group" aria-label="遊ぶゲーム">${Object.entries(GAMES).map(([k, t]) => `<button data-act="home" data-v="${k}" aria-pressed="${game === k}">${t}</button>`).join('')}</div>`}<h1 class="${game}">${GAMES[game]}</h1>${covers[game]}<p class="lead">${game === 'word' ? '1人だけ、みんなとちょっと違う言葉を持っています。話しながら、だれなのか見つけよう。' : 'みんなで同じ答えを書けたら1クリア。でも、わざとずらす人狼がまぎれています。'}</p>`],
+    ['title', `${invited ? '' : `<div class="seg three" role="group" aria-label="遊ぶゲーム">${Object.entries(GAMES).map(([k, t]) => `<button data-act="home" data-v="${k}" aria-pressed="${game === k}">${t}</button>`).join('')}</div>`}<h1 class="${game}">${GAMES[game]}</h1>${covers[game]}<p class="lead">${LEADS[game]}</p>`],
     ['error', error ? `<p class="net" role="alert">${e(error)}</p>` : ''],
     ['name', `<label for="name">あなたの名前</label><input id="name" maxlength="${NAME_MAX}" autocomplete="nickname" placeholder="例：たろう">`],
     ['go', invited
       ? `<button class="main" data-act="join">部屋 ${e(invited)} に入る</button><input type="hidden" id="code" value="${e(invited)}"><button class="text" data-act="create">自分で新しい部屋を作る</button>`
       : `<button class="main" data-act="create">部屋を作る</button><label for="code">友達の部屋に入る</label><div class="pair"><input id="code" class="code-in" maxlength="${CODE_LENGTH}" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="コード"><button data-act="join">入る</button></div>`],
     old && ['old', `<button data-act="resume">作った部屋 ${e(old.code)} に戻る</button>`],
-    ['rules', `<details><summary>遊びかた</summary><ul class="rules">${game === 'word' ? WORD_RULES : `
+    ['rules', `<details><summary>遊びかた</summary><ul class="rules">${game === 'word' ? WORD_RULES : game === 'draw' ? DRAW_RULES : `
       <li>3人から${MAX_PLAYERS}人で遊びます（人狼なしなら2人から）。部屋を作った人がGM（進行役）で、GMも役職をもらって回答します。</li>
       <li>お題に合う答えを、文字か絵で1つ書きます。全員がそろうと一斉に公開されます。</li>
       <li>全員同じだとGMが認めたら1クリア。1人でも違えばノーカンです。</li>
@@ -158,7 +177,7 @@ function phrases(text) {
 function topBar() {
   const v = view, s = v.settings; let h = '';
   if (isWord()) {
-    if (v.phase !== 'lobby') h = `<b>ワードウルフ</b><div class="meta">${v.phase === 'talk' ? `${s.rounds}周中${v.word.round}周目` : ''}</div>${(v.word.mine || v.word.none) && ['talk', 'wvote', 'wballot'].includes(v.phase) ? `<button data-act="peek" aria-expanded="${peek}">自分の言葉</button>` : '<span></span>'}`;
+    if (v.phase !== 'lobby') h = `<b>${GAMES[s.game]}</b><div class="meta">${v.phase === 'talk' ? `${roundsOf(s)}周中${v.word.round}周目` : ''}</div>${(v.word.mine || v.word.none) && ['talk', 'wvote', 'wballot'].includes(v.phase) ? `<button data-act="peek" aria-expanded="${peek}">自分の${wordName()}</button>` : '<span></span>'}`;
   } else if (v.phase !== 'lobby') {
     h += `<div class="score" role="img" aria-label="目標${s.goal}回のうち${v.clears}回一致">一致 <b>${v.clears}/${s.goal}</b></div>`;
     h += `<div class="meta">${['answer', 'judge', 'result'].includes(v.phase) ? `第${v.qNo}問・${coop() ? '人狼なし' : v.untilVote === null ? '半数で吊り' : v.untilVote > 1 ? `投票まで${v.untilVote}問` : v.untilVote === 1 ? 'このあと投票' : '次は投票'}` : ''}</div>`;
@@ -189,8 +208,11 @@ function lobby() {
     ['room', `<h2>部屋コード</h2><div class="room"><b>${e(v.code)}</b><button data-act="share">友達を招待</button></div>`],
     ['people', `<h2>参加者 ${n}人</h2>` + people(v.players, p => [p.wins && `<b class="wins">${p.wins}勝</b>`, p.host ? 'GM' : p.online ? '' : '接続切れ'].filter(Boolean).join('　'))
       + (v.players.some(p => p.wins) ? `<p class="note">${GAMES[s.game]}で勝った数です。部屋を閉じると消えます。</p>` : '')],
-    ['game', `<h2>遊ぶゲーム</h2>${gm ? `<div class="seg">${choice('game', 'odai', GAMES.odai)}${choice('game', 'word', GAMES.word)}</div>` : `<b>${GAMES[s.game]}</b>`}`],
-    isWord() ? ['set', `<h2>部屋の設定</h2><p>話しかた</p>${gm ? `<div class="seg">${choice('talk', 'text', '文字で話す')}${choice('talk', 'voice', '通話で話す')}</div>` : `<b>${s.talk === 'text' ? '文字' : '通話'}で話す</b>`}
+    ['game', `<h2>遊ぶゲーム</h2>${gm ? `<div class="seg three">${Object.entries(GAMES).map(([k, t]) => choice('game', k, t)).join('')}</div>` : `<b>${GAMES[s.game]}</b>`}`],
+    isDraw() ? ['set', `<h2>部屋の設定</h2><div class="set">${step('laps', '投票までに何周描くか', '周', LIMITS.laps[1])}${wolvesStep}</div>
+        <p>お題のジャンル（「動物」など）</p>${gm ? seg('genre', '人狼にも見せる', '見せない') : `<b>${s.genre ? '人狼にも見せる' : '見せない'}</b>`}
+        <p>見つかった人狼の逆転チャンス</p>${gm ? seg('comeback', 'あり', 'なし') : `<b>${s.comeback ? 'あり' : 'なし'}</b>`}${s.wolves > 1 ? '<p class="note">人狼が複数でも投票は1回です。1人見つけたら市民の勝ちです。</p>' : ''}`]
+    : isWord() ? ['set', `<h2>部屋の設定</h2><p>話しかた</p>${gm ? `<div class="seg">${choice('talk', 'text', '文字で話す')}${choice('talk', 'voice', '通話で話す')}</div>` : `<b>${s.talk === 'text' ? '文字' : '通話'}で話す</b>`}
         <p class="note">${s.talk === 'text' ? '自分の番に、一言を書いて送ります。' : 'LINE通話などをつないで声で話します。このページでは、だれの番かを案内します。'}</p>
         <div class="set">${step('rounds', '投票までに何周話すか', '周', LIMITS.rounds[1])}${wolvesStep}</div>
         <p>人狼の言葉</p>${gm ? `<div class="seg"><button data-act="flag" data-k="blank" data-v="" aria-pressed="${!s.blank}">ちょっと違う言葉</button><button data-act="flag" data-k="blank" data-v="1" aria-pressed="${s.blank}">お題なし</button></div>` : `<b>${s.blank ? 'お題なし' : 'ちょっと違う言葉'}</b>`}
@@ -200,14 +222,16 @@ function lobby() {
       : `<div class="set">${wolvesStep}${step('goal', '市民が勝つクリア数', '回', LIMITS.goal[1])}</div><p>半数が「吊りたい」を選んだら投票</p>${gm ? seg('voteCall', 'あり', 'なし') : `<b>${s.voteCall ? 'あり' : 'なし'}</b>`}
         <p>決まった問題数ごとの投票</p>${gm ? `<div class="seg three">${Object.entries(PERIODIC).map(([k, t]) => `<button data-act="periodic" data-v="${k}" aria-pressed="${s.periodic === k}">${t}</button>`).join('')}</div>` : `<b>${PERIODIC[s.periodic]}</b>`}${s.periodic === 'off' ? '' : `<div class="set">${step('every', '何問ごとに投票するか', '問', LIMITS.every[1])}</div><p class="note">${s.periodic === 'force' ? `${s.every}問ごとに、全員が必ずだれかに投票します。` : `${s.every}問ごとに投票します。半数がスキップしたら投票なしです。`}</p>`}`)
       + (!coop() && s.wolves > 1 ? `<p>人狼が複数のときの市民の勝ち</p>${gm ? seg('catchAll', '全員見つける', '1人見つける') : `<b>人狼を${s.catchAll ? '全員' : '1人'}見つける</b>`}` : '')],
-    gm && isWord() && ['words', `<details><summary>言葉のペアを自分で足す</summary><textarea id="words" aria-label="自作の言葉のペア" placeholder="1行に2つ書きます&#10;例：ハンバーガー、サンドイッチ"></textarea><p class="note">「人狼はお題なし」のときは、1行に1つでも使えます。書いた人は言葉を知っているので、少し有利になります。</p></details>`],
-    gm && isWord() && ['onlywords', v.myPairCount ? `<p>自作のペア：${v.myPairCount}組</p>${seg('onlyMyWords', '自作だけ使う', '用意された言葉も使う')}` : ''],
+    gm && isDraw() && ['sketches', `<details><summary>お題を自分で足す</summary><textarea id="sketches" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：ネコ&#10;例：ネコ、動物"></textarea><p class="note">「、」のあとにジャンルも書けます。書いた人はお題を知っているので、少し有利になります。</p></details>`],
+    gm && isDraw() && ['onlysketches', v.mySketchCount ? `<p>自作のお題：${v.mySketchCount}個</p>${seg('onlyMySketches', '自作だけ使う', '用意されたお題も使う')}` : ''],
+    gm && s.game === 'word' && ['words', `<details><summary>言葉のペアを自分で足す</summary><textarea id="words" aria-label="自作の言葉のペア" placeholder="1行に2つ書きます&#10;例：ハンバーガー、サンドイッチ"></textarea><p class="note">「人狼はお題なし」のときは、1行に1つでも使えます。書いた人は言葉を知っているので、少し有利になります。</p></details>`],
+    gm && s.game === 'word' && ['onlywords', v.myPairCount ? `<p>自作のペア：${v.myPairCount}組</p>${seg('onlyMyWords', '自作だけ使う', '用意された言葉も使う')}` : ''],
     gm && !isWord() && ['topics', `<details><summary>お題を自分で足す</summary><textarea id="topics" aria-label="自作のお題" placeholder="1行に1つ書きます&#10;例：うちのクラスといえば？"></textarea></details>`],
     gm && !isWord() && ['only', v.myTopicCount ? `<p>自作のお題：${v.myTopicCount}個</p>${seg('onlyMine', '自作だけ使う', '用意されたお題も使う')}` : ''],
     ['start', gm ? `${v.problem ? `<p class="wait">${e(v.problem)}</p>` : ''}<button class="main" data-act="start" ${v.problem ? 'disabled' : ''}>ゲームを始める</button><button class="text" data-act="leave" data-confirm="もう一度押すと部屋を閉じます">部屋を閉じる</button>`
       : `<p class="wait">GMが始めるのを待っています</p><button class="text" data-act="leave" data-confirm="もう一度押すと抜けます">部屋を抜ける</button>`, 'push'],
   ]);
-  for (const k of ['topics', 'words']) { const t = $(k); if (t && !t.dataset.ready) { t.dataset.ready = 1; t.value = s[k]; } }
+  for (const k of ['topics', 'words', 'sketches']) { const t = $(k); if (t && !t.dataset.ready) { t.dataset.ready = 1; t.value = s[k]; } }
 }
 
 const roleCard = () => {
@@ -332,15 +356,23 @@ function over() {
   ]);
 }
 
-// ---- ワードウルフの画面 ----
+// ---- ワードウルフとお絵描き人狼の画面 ----
 const you = id => `${e(nameOf(id))}${id === view.me.id ? '（あなた）' : ''}`;
-const wordCard = () => view.word.none ? `<div class="role word"><p>あなたは人狼</p><strong>お題なし</strong><p>みんなの話を聞いて、知っているふりをしよう。</p></div>`
-  : `<div class="role word"><p>あなたの言葉</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong></div>`;
-const wordPeek = () => ['peek', peek && (view.word.mine || view.word.none) ? wordCard() + '<button data-act="peek">言葉をかくす</button>' : ''];
+const genreLine = () => view.word.genre ? `<p>ジャンル：${e(view.word.genre)}</p>` : '';
+const wordCard = () => view.word.none ? `<div class="role word"><p>あなたは人狼</p><strong>お題なし</strong>${genreLine()}<p>${isDraw() ? 'みんなの線を見て' : 'みんなの話を聞いて'}、知っているふりをしよう。</p></div>`
+  : `<div class="role word"><p>あなたの${wordName()}</p><strong class="${[...view.word.mine].length > 6 ? 'long' : ''}">${e(view.word.mine)}</strong>${genreLine()}</div>`;
+const wordPeek = () => ['peek', peek && (view.word.mine || view.word.none) ? wordCard() + `<button data-act="peek">${wordName()}をかくす</button>` : ''];
 const saidBy = id => view.word.hints.filter(h => h.id === id && h.text).map(h => `<li>${e(h.text)}</li>`).join('');
-/** 新しい周から順に、だれが何と言ったか */
+const inkOf = id => view.word.inks[id] ?? 0, swatch = id => `<i class="sw" style="--c:${INKS[inkOf(id)]}"></i>`;
+/** いままでの線。だれかを選んでいるときは、ほかの人の線をうすくする */
+const lines = (only = null, fresh = false) => { const all = view.word.hints.filter(h => h.line); return all.map((h, i) => ({ c: inkOf(h.id), p: h.line, dim: !!only && h.id !== only, fresh: fresh && i === all.length - 1 })); };
+const picture = (only, fresh) => `<div class="canvas">${svg(lines(only, fresh), 'みんなで描いている絵', INKS)}</div>`;
+/** 名前を押すと、その人の線だけが目立つ */
+const painters = () => { const ids = [...new Set(view.word.hints.filter(h => h.line).map(h => h.id))]; return ids.length ? `<div class="painters">${ids.map(id => `<button data-act="trace" data-id="${id}" aria-pressed="${trace === id}">${swatch(id)}${you(id)}</button>`).join('')}</div><p class="note">名前を押すと、その人の線だけが目立ちます</p>` : ''; };
+/** 新しい周から順に、だれが何と言ったか。お絵描き人狼なら、みんなの絵 */
 function hintLog() {
-  if (view.settings.talk === 'voice') return '';
+  if (isDraw()) return picture(trace) + painters();
+  if (byVoice()) return '';
   const rounds = [...new Set(view.word.hints.map(h => h.round))].reverse();
   return rounds.map(r => `<h2>${r}周目</h2><ul class="hints">${view.word.hints.filter(h => h.round === r).map(h => `<li><small>${you(h.id)}</small><span class="${h.text ? '' : 'none'}">${h.text ? e(h.text) : 'とばしました'}</span></li>`).join('')}</ul>`).join('');
 }
@@ -350,15 +382,55 @@ function wordShow() {
   setScene('home');
   paint([
     removedPart(),
-    ['role', !m.alive ? watching() : peek ? wordCard() : '<button class="role" data-act="peek"><strong>あなたの言葉</strong><p>まわりに見られないように、押して確認してください</p></button>'],
-    ['tip', m.alive ? `<p>${view.word.blank ? '人狼だけ、お題を知りません。市民は、人狼にお題がばれないように話そう。' : '人狼だけ、みんなとちょっと違う言葉です。自分が人狼かどうかは、みんなの話から考えよう。'}</p>` : ''],
+    ['role', !m.alive ? watching() : peek ? wordCard() : '<button class="role" data-act="peek"><strong>あなたの' + wordName() + '</strong><p>まわりに見られないように、押して確認してください</p></button>'],
+    ['tip', m.alive ? `<p>${isDraw() ? '人狼だけ、お題を知りません。順番に一筆ずつ描いて、1枚の絵にします。市民は、人狼にお題がばれないように描こう。' : view.word.blank ? '人狼だけ、お題を知りません。市民は、人狼にお題がばれないように話そう。' : '人狼だけ、みんなとちょっと違う言葉です。自分が人狼かどうかは、みんなの話から考えよう。'}</p>` : ''],
     ['ok', m.alive ? m.ready ? '<p class="wait">ほかの人の確認を待っています</p>' : `<button class="main" data-act="ready" ${peek ? '' : 'disabled'}>覚えた</button>` : ''],
-    ['wait', waiting() + force('待たずに始める') + gmOnly('<button class="text" data-act="topic" data-confirm="もう一度押すと、全員に配り直します">言葉を配り直す</button>')],
+    ['wait', waiting() + force('待たずに始める') + gmOnly('<button class="text" data-act="topic" data-confirm="もう一度押すと、全員に配り直します">' + wordName() + 'を配り直す</button>')],
   ]);
 }
 
+/** 描き始めてからの残り時間。0になったら、そこまでの線で決定する */
+let clock = null; // { q, end, timer }
+function showClock() {
+  const left = clock?.q === view?.qId ? Math.max(0, clock.end - performance.now()) : LINE_SECONDS * 1000;
+  if ($('left')) { $('left').style.width = left / LINE_SECONDS / 10 + '%'; $('sec').textContent = `${Math.ceil(left / 1000)}秒`; }
+  return left;
+}
+function startClock() {
+  if (clock?.q === view.qId) return;
+  clearInterval(clock?.timer);
+  const q = view.qId;
+  clock = { q, end: performance.now() + LINE_SECONDS * 1000, timer: setInterval(() => {
+    if (view?.qId !== q) return clearInterval(clock.timer);
+    if (showClock() > 0) return;
+    clearInterval(clock.timer); send({ do: 'say', line: draft.strokes[0].p }); // 通信が切れていたら、つながってから決定ボタンで送れる
+  }, 50) };
+}
+const timeUp = () => clock?.q === view.qId && performance.now() >= clock.end;
+
+function drawTurn() {
+  const w = view.word, mine = w.turn === view.me.id, at = w.order.indexOf(w.turn);
+  setScene('home');
+  paint([
+    removedPart(), wordPeek(),
+    ['turn', mine ? `<p class="big">あなたの番です</p><p>一筆だけ描き足してください。描き始めてから${LINE_SECONDS}秒で、自動で次の人に進みます。</p>` : `<p class="big">${e(nameOf(w.turn))}さんが描いています</p>${watching()}`],
+    ['canvas-' + (mine ? view.qId : 0), mine
+      ? '<form class="canvas" data-form="line"><div class="timer"><i id="left"></i><b id="sec"></b></div><div id="linepad"></div><p class="note">時間内なら、もう一度描くと前の線と入れかわります。</p><button class="main">この線で決定</button></form>'
+      : picture(trace, !trace)],
+    ['order', `<h2>描く順番</h2><ol class="order taps">${w.order.map((id, i) => `<li class="${i === at ? 'now' : i < at ? 'past' : ''}" ${i === at ? 'aria-current="step"' : ''}>${mine ? swatch(id) + you(id) : `<button data-act="trace" data-id="${id}" aria-pressed="${trace === id}">${swatch(id)}${you(id)}</button>`}</li>`).join('')}</ol>${mine || !w.hints.some(h => h.line) ? '' : '<p class="note">名前を押すと、その人の線だけが目立ちます</p>'}`],
+    ['gm', gmOnly(`${mine ? '' : `<button class="text" data-act="force" data-confirm="もう一度押すと次の人へ進みます">${e(nameOf(w.turn))}さんをとばす</button>`}<button class="text" data-act="tovote" data-confirm="もう一度押すと投票に進みます">ここで投票へ進む</button>`)],
+  ]);
+  const pd = $('linepad');
+  if (pd && !pd.dataset.ready) {
+    pd.dataset.ready = 1;
+    redraw = pad(pd, draft.strokes, () => inkOf(view.me.id), () => {}, { under: lines(), palette: INKS, numbers: LINE_NUMBERS, single: true, begin: startClock, locked: timeUp });
+    showClock();
+  }
+}
+
 function talk() {
-  const w = view.word, voice = view.settings.talk === 'voice', mine = w.turn === view.me.id, at = w.order.indexOf(w.turn);
+  if (isDraw()) return drawTurn();
+  const w = view.word, voice = byVoice(), mine = w.turn === view.me.id, at = w.order.indexOf(w.turn);
   setScene('home');
   paint([
     removedPart(), wordPeek(),
@@ -377,9 +449,10 @@ function wordVote() {
   setScene('vote');
   paint([
     removedPart(), wordPeek(),
-    ['head', `<p class="big">${t.runoff ? '決選投票です' : '人狼だと思うのはだれ？'}</p><p>${t.runoff ? '票が割れました。次の人の中から選んでください。' : v.settings.talk === 'voice' ? '話し合いながら、1人選んでください。' : 'みんなの話を見返して、1人選んでください。'}</p>`],
+    ['head', `<p class="big">${t.runoff ? '決選投票です' : '人狼だと思うのはだれ？'}</p><p>${t.runoff ? '票が割れました。次の人の中から選んでください。' : isDraw() ? '名前を押すと、その人の線だけが目立ちます。' : byVoice() ? '話し合いながら、1人選んでください。' : 'みんなの話を見返して、1人選んでください。'}</p>`],
+    ['pic', isDraw() ? picture(can ? pick : trace) + (can ? '' : painters()) : ''],
     ['cands', !v.me.alive ? watching() : t.mine ? `<p class="big">${e(nameOf(t.mine))}さんに投票しました</p>`
-      : `<div class="cands">${t.cands.filter(id => id !== v.me.id).map(id => `<button data-act="pick" data-id="${id}" aria-pressed="${pick === id}"><span>${e(nameOf(id))}</span>${saidBy(id) ? `<ul>${saidBy(id)}</ul>` : ''}</button>`).join('')}</div>`],
+      : `<div class="cands">${t.cands.filter(id => id !== v.me.id).map(id => `<button data-act="pick" data-id="${id}" aria-pressed="${pick === id}"><span>${isDraw() ? swatch(id) : ''}${e(nameOf(id))}</span>${saidBy(id) ? `<ul>${saidBy(id)}</ul>` : ''}</button>`).join('')}</div>`],
     ['send', can ? `<button class="main" data-act="vote" ${pick ? '' : 'disabled'}>${pick ? `${e(nameOf(pick))}さんに投票する` : '選んでください'}</button>` : ''],
     ['wait', `<p class="wait">投票 ${t.done}/${t.total}人</p>` + waiting() + force('待たずに締め切る（まだの人は投票なし）')],
   ]);
@@ -399,6 +472,7 @@ function wordBallot() {
   paint([
     removedPart(), wordPeek(),
     ['head', `<p class="big">${big}</p><p>${sub}</p>`, 'center'],
+    ['pic', isDraw() ? picture(b.out) : ''],
     ['rows', '<h2>みんなの投票</h2>' + wordRows(b)],
     ['next', view.me.host ? `<button class="main" data-act="next">${next}</button>` : '<p class="wait">GMが進めるのを待っています</p>', 'push'],
   ]);
@@ -406,12 +480,12 @@ function wordBallot() {
 
 const wolfHead = (big, sub) => ['head', `<div style="width:110px">${FACE.wolf}</div><p class="big">${big}</p><p>${sub}</p>`, 'center'];
 function guess() {
-  const v = view, me = v.word.caught === v.me.id, voice = v.settings.talk === 'voice';
+  const v = view, me = v.word.caught === v.me.id, voice = byVoice(), it = isDraw() ? 'お題' : '市民の言葉';
   setScene('wolf');
   paint([
     removedPart(),
-    wolfHead('逆転チャンス', me ? '市民の言葉を当てたら、逆転勝ちです。' : `${e(nameOf(v.word.caught))}さんが市民の言葉を当てたら、人狼の逆転勝ちです。`),
-    ['guess-' + v.qId, me ? `${v.word.none ? '' : `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p>`}<form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="市民の言葉" placeholder="市民の言葉は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
+    wolfHead('逆転チャンス', me ? `${it}を当てたら、逆転勝ちです。` : `${e(nameOf(v.word.caught))}さんが${it}を当てたら、人狼の逆転勝ちです。`),
+    ['guess-' + v.qId, me ? `${v.word.none ? v.word.genre ? `<p class="wait">ジャンルは「${e(v.word.genre)}」です</p>` : '' : `<p class="wait">あなたの言葉は「${e(v.word.mine)}」でした</p>`}<form class="board" data-form="guess"><input id="line" maxlength="${WORD_MAX}" aria-label="${it}" placeholder="${it}は？" autocomplete="off" enterkeyhint="send"><button class="main">これで答える</button></form>${voice ? '<button class="text" data-act="spokeguess">声で答えた</button>' : ''}`
       : `<p class="wait">${e(nameOf(v.word.caught))}さんが考えています</p>`],
     ['log', hintLog()],
     ['gm', me ? '' : force('待たずに終わる（人狼は不正解）')],
@@ -424,24 +498,23 @@ function wordJudge() {
   paint([
     removedPart(),
     wolfHead(w.guess.text ? `「${e(w.guess.text)}」` : '声で答えました', `${me ? 'あなた' : `${e(nameOf(w.caught))}さん`}の答えです。`),
-    ['judge', j.can ? `<p class="topic">市民の言葉：<wbr>${phrases(w.mine)}</p>` + (j.mine === null
-      ? '<h2 class="wait">同じ言葉だと認めますか？</h2><div class="verdict"><button class="yes" data-act="verdict" data-v="1">正解</button><button data-act="verdict" data-v="">ちがう</button></div><p class="note wait">ひらがなとカタカナや、「スマホ」と「スマートフォン」のような違いは、市民で決めてください。</p>'
+    ['judge', j.can ? `<p class="topic">${isDraw() ? 'お題' : '市民の言葉'}：<wbr>${phrases(w.mine)}</p>` + (j.mine === null
+      ? '<h2 class="wait">' + (isDraw() ? '正解だと' : '同じ言葉だと') + '認めますか？</h2><div class="verdict"><button class="yes" data-act="verdict" data-v="1">正解</button><button data-act="verdict" data-v="">ちがう</button></div><p class="note wait">ひらがなとカタカナや、「スマホ」と「スマートフォン」のような違いは、市民で決めてください。</p>'
       : `<p class="wait">「${j.mine ? '正解' : 'ちがう'}」を選びました</p>`) : '<p class="wait">市民が正解かどうかを決めています</p>'],
     ['count', `<p class="wait">正解 ${j.yes}人　ちがう ${j.no}人　（市民${j.total}人）</p><p class="wait note">市民の半分より多くが「正解」にしたら逆転です</p>${force('待たずに決める（多い方にする）')}`],
   ]);
 }
 
 function wordOver() {
-  const v = view, w = v.word, o = v.outcome, caught = w.caught && e(nameOf(w.caught)), g = w.guess?.text ? `「${e(w.guess.text)}」` : '';
+  const v = view, w = v.word, o = v.outcome, rolesPart = ['roles', `<h2>みんなの役職と勝利数</h2><ul class="reveal wins3">${v.players.filter(p => p.role).map(p => `<li><span>${e(p.name)}${p.out ? '<small>（途中で退出）</small>' : ''}</span><b>${p.wins}勝</b><span class="tag ${p.role}">${roleName(p.role)}</span></li>`).join('')}</ul>`], logPart = ['log', hintLog()], caught = w.caught && e(nameOf(w.caught)), g = w.guess?.text ? `「${e(w.guess.text)}」` : '';
   setScene(o.side === 'none' ? 'home' : o.side);
-  const why = { caught: '人狼を見つけました', missed: g ? `${caught}さんの答え${g}は、はずれでした` : '人狼は市民の言葉を当てられませんでした',
+  const why = { caught: '人狼を見つけました', missed: g ? `${caught}さんの答え${g}は、はずれでした` : `人狼は${isDraw() ? 'お題' : '市民の言葉'}を当てられませんでした`,
     exact: `${caught}さんが${g}を当てて、逆転しました`, judged: `${caught}さんの答え${g}が正解になり、逆転しました`,
     wrong: `${w.ballot?.out ? `${e(nameOf(w.ballot.out))}さんは市民でした。` : ''}人狼は見つかりませんでした`, split: '票が割れて、人狼を決められませんでした', left: '人が抜けて続けられなくなりました。勝ち負けはなしです' }[o.reason];
   paint([
     ['head', `${o.side === 'none' ? '' : `<div style="width:110px">${FACE[o.side]}</div>`}<p class="big">${o.side === 'none' ? 'ここで終わりです' : `${roleName(o.side)}の${v.word.guess && o.side === 'wolf' ? '逆転' : ''}勝ち！`}</p><p>${why}</p>`, 'center'],
-    ['words', `<dl class="answer"><div><dt>市民の言葉</dt><dd>${e(w.citizen)}</dd></div><div class="wolf"><dt>人狼の言葉</dt><dd>${w.blank ? 'お題なし' : e(w.wolf)}</dd></div></dl>`],
-    ['roles', `<h2>みんなの役職と勝利数</h2><ul class="reveal wins3">${v.players.filter(p => p.role).map(p => `<li><span>${e(p.name)}${p.out ? '<small>（途中で退出）</small>' : ''}</span><b>${p.wins}勝</b><span class="tag ${p.role}">${roleName(p.role)}</span></li>`).join('')}</ul>`],
-    ['log', hintLog()],
+    ['words', isDraw() ? `<p class="topic">お題：<wbr>${phrases(w.citizen)}</p>` : `<dl class="answer"><div><dt>市民の言葉</dt><dd>${e(w.citizen)}</dd></div><div class="wolf"><dt>人狼の言葉</dt><dd>${w.blank ? 'お題なし' : e(w.wolf)}</dd></div></dl>`],
+    ...(isDraw() ? [logPart, rolesPart] : [rolesPart, logPart]),
     ...overButtons(),
   ]);
 }
@@ -486,6 +559,7 @@ const actions = {
   mode(d) { mode = d.v; local.set('mode', mode); render(); },
   color(d, b) { color = Number(d.c); for (const x of document.querySelectorAll('.ink')) x.setAttribute('aria-pressed', x === b); },
   undo() { draft.strokes.pop(); redraw?.(); },
+  trace(d) { trace = trace === d.id ? null : d.id; render(); },
   clear() { draft.strokes.length = 0; redraw?.(); },
   zoom(d, b) { b.parentElement.classList.toggle('wide'); },
   pick(d) { pick = d.id; render(); },
@@ -509,6 +583,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('submit', ev => {
   ev.preventDefault();
   const form = ev.target.dataset.form;
+  if (form === 'line') return draft.strokes.length ? send({ do: 'say', line: draft.strokes[0].p }) : toast('線を1本かいてください');
   if (form === 'say' || form === 'guess') {
     const text = $('line').value.trim();
     if (!text) return toast(form === 'say' ? '一言を書いてください' : '答えを書いてください');
@@ -520,7 +595,7 @@ document.addEventListener('submit', ev => {
   if (!text) return toast('答えを書いてください');
   send({ do: 'answer', text });
 });
-document.addEventListener('input', ev => { if (ev.target.id === 'answer') draft.text = ev.target.value; if (['topics', 'words'].includes(ev.target.id)) send({ do: 'settings', patch: { [ev.target.id]: ev.target.value } }); });
+document.addEventListener('input', ev => { if (ev.target.id === 'answer') draft.text = ev.target.value; if (['topics', 'words', 'sketches'].includes(ev.target.id)) send({ do: 'settings', patch: { [ev.target.id]: ev.target.value } }); });
 
 // ---- 開始 ----
 const was = tab.get('room'), kept = savedHost();
