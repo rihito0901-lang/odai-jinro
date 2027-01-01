@@ -17,12 +17,16 @@ const person = (x, y, color, text, wolf) => `
 </g>`;
 const says = text => `<g><path d="M150 14h260a10 10 0 0 1 10 10v38a10 10 0 0 1-10 10H294l-14 15-14-15H150a10 10 0 0 1-10-10V24a10 10 0 0 1 10-10z" fill="#23201a"/><text x="280" y="52" text-anchor="middle" font-size="25" font-weight="800" fill="#ffd52e">${text}</text></g>`;
 /** 4人の絵。お題があれば上に出す */
-const scene = (topic, texts, label) => `<svg class="cover" viewBox="0 ${topic ? 0 : 88} 560 ${topic ? 300 : 212}" role="img" aria-label="${label}">
-<circle cx="280" cy="${topic ? 190 : 285}" r="190" fill="#ffe680"/>
-${topic ? says(topic) : ''}
+const scene = (topic, texts, label, board = '') => `<svg class="cover" viewBox="0 ${topic || board ? 0 : 88} 560 ${topic || board ? 300 : 212}" role="img" aria-label="${label}">
+<circle cx="280" cy="${topic || board ? 190 : 285}" r="190" fill="#ffe680"/>
+${topic ? says(topic) : board}
 ${person(72, 140, '#1f5fd6', texts[0])}${person(210, 128, '#12897b', texts[1])}${person(350, 128, '#8a8375', texts[2], true)}${person(488, 140, '#e8743b', texts[3])}
 <path d="M0 280h560v20H0z" fill="#e0a800"/></svg>`;
+/** みんなの線でできていくネコの絵 */
+const cat = `<rect x="186" y="6" width="188" height="118" rx="8" fill="#fff" stroke="#23201a" stroke-width="4"/><g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+<path d="M246 52l-4-30 22 14q16-4 32 0l22-14-4 30" stroke="#d3301f"/><path d="M246 52c-12 30 8 54 34 54s46-24 34-54" stroke="#1f5fd6"/><path d="M262 62v6M298 62v6" stroke="#23201a"/><path d="M268 84q6 8 12 0 6 8 12 0" stroke="#1d9a4a"/><path d="M206 66l24 6M204 88l26-3" stroke="#f08a00"/></g>`;
 export const covers = {
   odai: scene('東京といえば？', ['東京タワー', '東京タワー', 'ディズニー', '東京タワー'], '「東京といえば」に、3人は東京タワー、1人だけ耳のある人がディズニーと答えている絵'),
   word: scene('', ['ハンバーガー', 'ハンバーガー', 'サンドイッチ', 'ハンバーガー'], '3人はハンバーガー、1人だけ耳のある人がサンドイッチの札を持っている絵'),
+  draw: scene('', ['ネコ', 'ネコ', '？？？', 'ネコ'], '色の違う線を重ねてネコの絵を描く4人。1人だけ耳のある人の札は「？？？」になっている絵', cat),
 };
