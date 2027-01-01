@@ -2,7 +2,7 @@
 import { TOPICS } from './topics.js?v=12';
 import { cleanDrawing } from './draw.js?v=4';
 import { clean, shuffle, alive, byId, win, winsOf } from './core.js?v=2';
-import { startWord, actWord, leftWord, viewWord, myPairs, mySketches } from './word.js?v=3';
+import { startWord, actWord, leftWord, viewWord, myPairs, mySketches } from './word.js?v=4';
 
 export const LIMITS = { wolves: [1, 5], goal: [1, 20], every: [1, 10], rounds: [1, 10], laps: [1, 5] };
 export const MIN_PLAYERS = 3, MIN_COOP = 2, MAX_PLAYERS = 12, ANSWER_MAX = 20, NAME_MAX = 10;
@@ -27,7 +27,6 @@ export const defaultSettings = () => ({
   onlyMyWords: false, // 自作のペアだけを使う
   // ここからお絵描き人狼用
   laps: 2,            // 投票までに何周描くか
-  genre: true,        // お題のジャンルを全員(人狼にも)見せる
   sketches: '',       // 自作のお題(1行に1つ)
   onlyMySketches: false, // 自作のお題だけを使う
 });
@@ -169,7 +168,7 @@ const inRange = (v, [a, b]) => Number.isInteger(v) && v >= a && v <= b;
 function setSettings(s, patch) {
   if (!patch || typeof patch !== 'object') return;
   for (const k of ['wolves', 'goal', 'every', 'rounds', 'laps']) if (inRange(patch[k], LIMITS[k])) s.settings[k] = patch[k];
-  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'blank', 'onlyMyWords', 'genre', 'onlyMySketches']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
+  for (const k of ['wolfMode', 'voteCall', 'catchAll', 'onlyMine', 'comeback', 'blank', 'onlyMyWords', 'onlyMySketches']) if (typeof patch[k] === 'boolean') s.settings[k] = patch[k];
   if (['off', 'force', 'skip'].includes(patch.periodic)) s.settings.periodic = patch.periodic;
   if (['odai', 'word', 'draw'].includes(patch.game)) s.settings.game = patch.game;
   if (['text', 'voice'].includes(patch.talk)) s.settings.talk = patch.talk;

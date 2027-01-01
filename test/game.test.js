@@ -263,15 +263,15 @@ test('ワードウルフ: 「お題なし」なら人狼に言葉を配らず、
 });
 
 // ---- お絵描き人狼 ----
-const sketch = (n, patch = {}) => word(n, { game: 'draw', sketches: 'ネコ、動物', onlyMySketches: true, ...patch });
+const sketch = (n, patch = {}) => word(n, { game: 'draw', sketches: 'ネコ', onlyMySketches: true, ...patch });
 const stroke = (s, line = [10, 10, 50, 60]) => go(s, s.word.order[s.word.idx], { do: 'say', line });
 const sketchAll = s => { allReady(s); while (s.phase === 'talk') stroke(s); };
 
-test('お絵描き人狼: 人狼だけお題を知らず、ジャンルは設定に従う。最初は市民', () => {
+test('お絵描き人狼: 人狼だけお題を知らず、最初は市民', () => {
   for (let i = 0; i < 60; i++) {
-    const genre = i % 2 === 0, s = sketch(5, { genre, wolves: 1 + i % 2 }), w = wolves(s)[0], v = viewFor(s, w.id);
+    const s = sketch(5, { wolves: 1 + i % 2 }), w = wolves(s)[0], v = viewFor(s, w.id);
     assert.equal(s.players.find(p => p.id === s.word.order[0]).role, 'citizen');
-    assert.equal(v.word.none, true); assert.equal(v.word.mine, null); assert.equal(v.word.genre, genre ? '動物' : null);
+    assert.equal(v.word.none, true); assert.equal(v.word.mine, null);
     if (!w.host) assert.ok(!JSON.stringify(v).includes('ネコ'));
     assert.equal(viewFor(s, citizens(s)[0].id).word.mine, 'ネコ');
   }
@@ -298,6 +298,6 @@ test('お絵描き人狼: 描いている途中で人が抜けても最後まで
   }
 });
 test('お絵描き人狼: 用意したお題に重複や書き間違いがない', () => {
-  for (const [w, g] of SKETCHES) assert.ok(w && g && [...w].length <= 20, w);
-  assert.equal(new Set(SKETCHES.map(x => x[0])).size, SKETCHES.length);
+  for (const w of SKETCHES) assert.ok(w && [...w].length <= 20, w);
+  assert.equal(new Set(SKETCHES).size, SKETCHES.length);
 });

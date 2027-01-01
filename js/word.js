@@ -2,7 +2,7 @@
 // 画面や通信は知らない純粋な処理だけを置く。
 // 場面: word(言葉の確認) → talk(順番に話す・描く) → wvote(投票) → wballot(開票) → guess(逆転チャンス) → wjudge(市民の判定) → over
 import { PAIRS } from './words.js?v=1';
-import { SKETCHES } from './sketches.js?v=1';
+import { SKETCHES } from './sketches.js?v=2';
 import { cleanLine } from './draw.js?v=4';
 import { clean, shuffle, alive, byId, win } from './core.js?v=2';
 
@@ -15,8 +15,8 @@ export const myPairs = s => s.settings.words.split('\n').map(l => {
   return w.length === 2 && same(w[0]) !== same(w[1]) ? w : null;
 }).filter(Boolean);
 
-/** お絵描き人狼の自作のお題。1行に1つ。「、」のあとにジャンルも書ける */
-export const mySketches = s => s.settings.sketches.split('\n').map(l => l.split(/[、,，/／]/).map(x => clean(x, WORD_MAX))).filter(w => w[0]).map(w => [w[0], w[1] || null]);
+/** お絵描き人狼の自作のお題。1行に1つ */
+export const mySketches = s => s.settings.sketches.split('\n').map(l => clean(l, WORD_MAX)).filter(Boolean);
 
 const isDraw = s => s.settings.game === 'draw';
 const byVoice = s => !isDraw(s) && s.settings.talk === 'voice';
@@ -42,11 +42,11 @@ function drawPair(s, rnd) {
 
 function drawSketch(s, rnd) {
   const mine = mySketches(s), all = s.settings.onlyMySketches ? mine : [...mine, ...SKETCHES];
-  let left = all.filter(w => !s.usedSketches.includes(w[0]));
+  let left = all.filter(w => !s.usedSketches.includes(w));
   if (!left.length) { s.usedSketches = []; left = all; }
   const sketch = left[Math.floor(rnd() * left.length)];
-  s.usedSketches.push(sketch[0]);
-  return sketch;
+  s.usedSketches.push(sketch);
+  return [sketch];
 }
 
 export function startWord(s, rnd) {
@@ -54,7 +54,7 @@ export function startWord(s, rnd) {
   for (const p of s.players) Object.assign(p, { role: wolves.has(p.id) ? 'wolf' : 'citizen', alive: true, ready: false, answer: null, out: null });
   const draw = isDraw(s), blank = draw || s.settings.blank, [citizen, other] = draw ? drawSketch(s, rnd) : drawPair(s, rnd), wolf = blank ? null : other;
   const order = shuffle(s.players.map(p => p.id), rnd);
-  s.word = { blank, citizen, wolf, genre: draw && s.settings.genre ? other : null, inks: Object.fromEntries(order.map((id, i) => [id, i])), order, round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
+  s.word = { blank, citizen, wolf, inks: Object.fromEntries(order.map((id, i) => [id, i])), order, round: 1, idx: 0, hints: [], cands: null, ballot: null, caught: null, guess: null, verdicts: {} };
   citizenFirst(s);
   Object.assign(s, { outcome: null, removed: null, votes: {}, ballot: null });
   go(s, 'word');
@@ -183,7 +183,7 @@ export function viewWord(s, me) {
   const w = s.word, over = s.phase === 'over', late = ['guess', 'wjudge'].includes(s.phase), v = Object.values(w.verdicts);
   return {
     mine: me.role ? w[me.role] : null, blank: !!w.blank, none: !!w.blank && me.role === 'wolf', // none: 自分はお題を知らない人狼
-    genre: w.genre ?? null, inks: w.inks ?? {}, order: w.order, round: w.round, turn: s.phase === 'talk' ? speaker(s) : null, hints: w.hints,
+    inks: w.inks ?? {}, order: w.order, round: w.round, turn: s.phase === 'talk' ? speaker(s) : null, hints: w.hints,
     vote: s.phase === 'wvote' ? { cands: candidates(s), runoff: !!w.cands, mine: s.votes[me.id] || null, done: Object.keys(s.votes).length, total: alive(s).length } : null,
     ballot: ['wballot', 'over'].includes(s.phase) ? w.ballot : null,
     caught: w.caught, guess: w.guess,
